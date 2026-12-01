@@ -23,8 +23,27 @@ case "${1:-}" in
     shift
     exec bash "$HMI_PROJECT_DIR/vlp16.sh" odom "$@"
     ;;
-  nav)
-    usage='Use: bash nav13.sh nav MAP.yaml ROBOT_RADIUS_METRES [--tf-wait SECONDS] [--costmap-wait SECONDS]'
+  localize|navigate)
+    if [[ $# != 1 ]]; then
+      echo "Use: bash nav13.sh $1" >&2
+      exit 2
+    fi
+    group=navigation
+    if [[ $1 == localize ]]; then group=localization; fi
+    exec ros2 service call "/lifecycle_manager_${group}/manage_nodes" \
+      nav2_msgs/srv/ManageLifecycleNodes '{command: 0}'
+    ;;
+  nav|manual)
+    autostart=True
+    tf_wait=
+    costmap_wait=
+    if [[ $1 == manual ]]; then
+      autostart=False
+      tf_wait=0.8
+      costmap_wait=0.6
+      if [[ $# == 1 ]]; then set -- manual "$HOME/slam_hw/lab3/lab3.yaml" 0.29; fi
+    fi
+    usage="Use: bash nav13.sh $1 MAP.yaml ROBOT_RADIUS_METRES [--tf-wait SECONDS] [--costmap-wait SECONDS]"
     if [[ $# -lt 3 ]]; then
       echo "$usage" >&2
       exit 2
@@ -32,8 +51,6 @@ case "${1:-}" in
     map_file=$(realpath -e -- "$2")
     radius=$3
     shift 3
-    tf_wait=
-    costmap_wait=
     while (( $# )); do
       if [[ -z ${2:-} || $2 == --* ]]; then
         echo "$usage" >&2
@@ -132,10 +149,10 @@ if "MPPIController" in controller["plugin"]:
 Path(target).write_text(yaml.safe_dump(config, sort_keys=False))
 PY
     ros2 launch nav2_bringup bringup_launch.py map:="$map_file" params_file:="$params" \
-      slam:=False use_sim_time:=False autostart:=True
+      slam:=False use_sim_time:=False autostart:="$autostart"
     ;;
   *)
-    echo 'Use: bash nav13.sh view | lidar | mount X Y Z YAW PITCH ROLL | odom | nav MAP.yaml RADIUS' >&2
+    echo 'Use: bash nav13.sh view | lidar | mount X Y Z YAW PITCH ROLL | odom | nav MAP.yaml RADIUS | manual [MAP.yaml RADIUS] | localize | navigate' >&2
     exit 2
     ;;
 esac
