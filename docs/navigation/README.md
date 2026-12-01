@@ -29,6 +29,8 @@ The mount arguments are `X Y Z YAW PITCH ROLL`. Measure from the `base_link` ori
 
 For this test, both costmaps wait up to 0.6 s for scan transforms. The collision monitor has a separate 0.4 s wait. Omit either option to use its installed Nav2 setting.
 
+During path following, Nav2 counts a position change of more than 0.20 m as progress. The Jazzy default time limit is 10 s.
+
 ## Load the view and set the initial pose
 
 1. **Robot, check terminal.** Run `source ros_env.sh` from the project folder.
