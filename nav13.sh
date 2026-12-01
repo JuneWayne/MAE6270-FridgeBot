@@ -146,6 +146,9 @@ controller_server["progress_checker"]["required_movement_radius"] = 0.01
 controller = controller_server["FollowPath"]
 if "MPPIController" in controller["plugin"]:
     controller.update(vx_max=linear_limit, vx_min=-linear_limit, wz_max=turn_limit)
+    # Reduce the work for each 50 ms control cycle on the robot computer
+    controller["batch_size"] = 1000
+    controller["visualize"] = False
 Path(target).write_text(yaml.safe_dump(config, sort_keys=False))
 PY
     ros2 launch nav2_bringup bringup_launch.py map:="$map_file" params_file:="$params" \

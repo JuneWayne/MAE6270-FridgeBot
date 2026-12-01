@@ -44,6 +44,8 @@ The mount arguments are `X Y Z YAW PITCH ROLL`. Measure from the `base_link` ori
 
 During path following, Nav2 counts a position change of more than 0.01 m as progress. The Jazzy default time limit is 10 s.
 
+The controller runs at a target rate of 20 Hz. MPPI evaluates 1000 candidate paths per cycle. Candidate path visualization is off to reduce CPU load. RViz shows the planned path on `/plan`.
+
 See the [Week 13 handoff](HANDOFF.md) for the test results and the open turn failure.
 
 ## Load the view and set the initial pose
