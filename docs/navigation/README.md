@@ -13,17 +13,30 @@ Use one exported 2D map for Week 13. The robot runs Nav2 and AMCL. The base runs
 5. Connect the Arduino and LiDAR. Switch on motor and LiDAR power.
 6. In each new terminal, run `cd ~/MAE6270-FridgeBot`. Before a direct `ros2` command, run `source ros_env.sh`.
 
-## Start five robot terminals
+<a id="start-five-robot-terminals"></a>
 
-Run one row per terminal, in order. Keep each terminal open. The commands use the team's lab3 measurements and odometry trial settings.
+## Start Nav2 and send a goal
 
-| Terminal | Command on robot computer | Check |
+Run these steps in order from the project folder. Keep robot terminals 1 through 5 open. Use robot terminal 6 for both `localize` and `navigate`.
+
+| Step | Where | Action |
 |---|---|---|
-| 1. Motor interface | `bash start_robot.sh` | Wait for `Arduino: READY` or `Arduino: OK`. |
-| 2. Velodyne | `bash nav13.sh lidar` | The driver supplies the cloud on `/velodyne_points` and the laser scan on `/scan`. |
-| 3. LiDAR mount | `bash nav13.sh mount 0 0 0.96 3.14159 0 0` | This publishes the fixed transform from `base_link` to `velodyne`. Check the mounting assumptions below. |
-| 4. Odometry | `bash nav13.sh odom --max-translation 0.8 --match-distance 0.3 --voxel-size 0.10` | Wait for successful ICP updates. Odometry publishes `/odom` and the transform from `odom` to `base_link`. |
-| 5. Navigation | `bash nav13.sh manual` | Launch Nav2. Keep this terminal open. Start localization in the next section. |
+| 1 | Robot 1 | Run `bash start_robot.sh` to start the motor interface. |
+| 2 | Robot 2 | Run `bash nav13.sh lidar` to start the Velodyne. |
+| 3 | Robot 3 | Run `bash nav13.sh mount 0 0 0.96 3.14159 0 0` to set the LiDAR mount transform. |
+| 4 | Robot 4 | Run `bash nav13.sh odom --max-translation 0.8 --match-distance 0.3 --voxel-size 0.10` to start odometry. |
+| 5 | Robot 5 | Run `bash nav13.sh manual` to launch Nav2 for the saved lab3 map. |
+| 6 | Robot 6 | Run **`bash nav13.sh localize`** to activate the map server and AMCL. |
+| 7 | Robot 6 | Wait for `success=True`. |
+| 8 | Base terminal | Run `bash nav13.sh view` if the navigation view is closed. |
+| 9 | Base RViz | Select **2D Pose Estimate** when the saved map appears. |
+| 10 | Base RViz | Drag from the robot’s position toward its physical front. |
+| 11 | Robot 6 | Run **`bash nav13.sh navigate`** to activate the navigation action servers. |
+| 12 | Robot 6 | Wait for `success=True`. |
+| 13 | Base RViz | Select **2D Goal Pose**. |
+| 14 | Base RViz | Drag from the destination in the desired final direction. |
+
+**Already set the initial pose in this session?** If `localize` returned `success=True` and AMCL printed `Setting pose`, continue at step 11.
 
 The mount arguments are `X Y Z YAW PITCH ROLL`. Measure from the `base_link` origin to the LiDAR scan origin. Use metres for position and radians for angles. The example assumes a centered, level mount at a height of 0.96 m. The 180° yaw assumes the LiDAR forward axis points toward the rear of the robot. The radius of 0.29 m assumes 29 cm from the center to the farthest part of this robot.
 
@@ -35,14 +48,7 @@ See the [Week 13 handoff](HANDOFF.md) for the test results and the open turn fai
 
 ## Load the view and set the initial pose
 
-1. **Robot, separate terminal.** Run `bash nav13.sh localize` from the project folder.
-2. Wait for `success=True`.
-3. **Base, RViz terminal.** Run `bash nav13.sh view` from the project folder.
-4. **RViz.** Set **Global Options → Fixed Frame** to `map`.
-5. Enable **Saved lab map**. Check for **Map received** on `/map`.
-6. Select **2D Pose Estimate**.
-7. Click the robot's physical position on the map. Drag the arrow toward its physical front before releasing the button.
-8. Enable **Live laser scan**. Check that the scan agrees with nearby walls and doorways.
+Use **Global Options → Fixed Frame** = `map`. Enable **Saved lab map** for `/map`. Enable **Live laser scan** to see the scan against walls and doorways.
 
 ## Check the forward direction
 
@@ -55,14 +61,14 @@ Use this check if the robot appears to face backward. Keep the robot stationary.
 5. If the points appear in front, keep the mount yaw. Restore **Fixed Frame** to `map`. Set **2D Pose Estimate** in the actual heading.
 6. If the points appear directly behind, stop terminal 3. If the LiDAR forward axis points toward the front of the robot, use zero yaw. Run `bash nav13.sh mount 0 0 0.96 0 0 0` in that terminal. Repeat the box test before you set the initial pose.
 
-## Send a goal and stop
+## Record the run and stop
 
-1. **Robot, after the initial pose is set.** Run `bash nav13.sh navigate`. Wait for `success=True`.
-2. **Base, RViz.** Select **2D Goal Pose**.
-3. Click a nearby open location. Drag the arrow in the desired final heading.
-4. Check **Planned path** for the blue path on `/plan`. Check **Travelled trajectory** for the red odometry arrows on `/odom` as the robot moves. For the Week 13 record, capture both in RViz and record the physical robot travelling to the goal.
-5. At shutdown, cancel any active goal. Confirm the robot has stopped.
-6. Stop the robot launches with **Ctrl+C**, starting with Nav2. Switch off motor power.
+**Planned path** shows the blue path on `/plan`. **Travelled trajectory** shows the red odometry arrows on `/odom`. For Week 13, record the RViz paths and the physical robot as it travels to the goal.
+
+1. Cancel any active goal.
+2. Wait for the robot to stop.
+3. Stop the robot launches with **Ctrl+C**, starting with Nav2.
+4. Switch off motor power.
 
 ## Find a startup or motion problem
 
