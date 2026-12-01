@@ -78,7 +78,7 @@ if not image.is_file():
     sys.exit(f"Map image is missing: {image}")
 
 config = yaml.safe_load(Path(defaults).read_text())
-config["controller_server"]["ros__parameters"]["controller_frequency"] = 10.0
+config["controller_server"]["ros__parameters"]["controller_frequency"] = 20.0
 config["amcl"]["ros__parameters"].update(base_frame_id="base_link", scan_topic="/scan")
 for name in ("local_costmap", "global_costmap"):
     costmap = config[name][name]["ros__parameters"]
