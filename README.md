@@ -32,7 +32,7 @@ Start with the previous launches stopped. Run the rows in order. This example us
 | Robot | `bash nav13.sh lidar` | Read the Velodyne scans. |
 | Robot | `bash nav13.sh mount 0 0 0.96 3.14159 0 0` | Set the LiDAR position and direction on the robot. |
 | Robot | `bash nav13.sh odom --max-translation 0.8 --match-distance 0.3 --voxel-size 0.10` | Estimate robot motion from the scans. |
-| Robot | `bash nav13.sh nav ~/slam_hw/lab3/lab3.yaml 0.29 --tf-wait 0.4 --costmap-wait 0.6` | Load the map. The costmaps wait up to 0.6 s for scan transforms in this test. AMCL matches scans to the map. Nav2 plans the path and commands the motors. |
+| Robot | `bash nav13.sh nav ~/slam_hw/lab3/lab3.yaml 0.29 --tf-wait 0.8 --costmap-wait 0.6` | Load the map. Set the collision monitor transform tolerance to 0.8 s. Set both costmap transform tolerances to 0.6 s. |
 | Base | `bash nav13.sh view` | Show the saved map, live scan, and path in RViz. |
 
 The mount command assumes a centered, level LiDAR with its scan center 0.96 m above the base origin. The 180° yaw assumes the LiDAR forward axis points toward the rear of the robot. [Check the LiDAR direction](docs/navigation/README.md#check-the-forward-direction).
@@ -41,6 +41,8 @@ The mount command assumes a centered, level LiDAR with its scan center 0.96 m ab
 2. Use **2D Pose Estimate** to mark the robot position.
 3. Drag the arrow toward the physical front of the robot.
 4. Use **2D Goal Pose** to select a destination in open space.
+
+**Current status.** Joystick control works. Nav2 completed goals in earlier runs. In the latest run, the wheels stayed still at turns. See the [Week 13 handoff](docs/navigation/HANDOFF.md).
 
 ## Guides
 
