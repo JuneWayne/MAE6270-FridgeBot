@@ -24,22 +24,49 @@ case "${1:-}" in
     exec bash "$HMI_PROJECT_DIR/vlp16.sh" odom "$@"
     ;;
   nav)
-    if [[ $# != 3 && ( $# != 5 || $4 != --tf-wait ) ]]; then
-      echo 'Use: bash nav13.sh nav MAP.yaml ROBOT_RADIUS_METRES [--tf-wait SECONDS]' >&2
+    usage='Use: bash nav13.sh nav MAP.yaml ROBOT_RADIUS_METRES [--tf-wait SECONDS] [--costmap-wait SECONDS]'
+    if [[ $# -lt 3 ]]; then
+      echo "$usage" >&2
       exit 2
     fi
     map_file=$(realpath -e -- "$2")
+    radius=$3
+    shift 3
+    tf_wait=
+    costmap_wait=
+    while (( $# )); do
+      if [[ -z ${2:-} || $2 == --* ]]; then
+        echo "$usage" >&2
+        exit 2
+      fi
+      case "$1" in
+        --tf-wait) tf_wait=$2 ;;
+        --costmap-wait) costmap_wait=$2 ;;
+        *) echo "$usage" >&2; exit 2 ;;
+      esac
+      shift 2
+    done
     bringup=$(ros2 pkg prefix --share nav2_bringup)
     params=$(mktemp --suffix=.yaml)
     trap 'rm -f -- "$params"' EXIT
-    python3 - "$bringup/params/nav2_params.yaml" "$params" "$3" "$map_file" "${5-}" <<'PY'
+    python3 - "$bringup/params/nav2_params.yaml" "$params" "$radius" "$map_file" "$tf_wait" "$costmap_wait" <<'PY'
 import math
 import sys
 from pathlib import Path
 
 import yaml
 
-defaults, target, radius_text, map_file, tf_wait = sys.argv[1:]
+defaults, target, radius_text, map_file, tf_wait, costmap_wait = sys.argv[1:]
+waits = {}
+for option, value in (("--tf-wait", tf_wait), ("--costmap-wait", costmap_wait)):
+    if value:
+        try:
+            seconds = float(value)
+        except ValueError:
+            sys.exit(f"{option} must be a positive number of seconds")
+        if not math.isfinite(seconds) or seconds <= 0:
+            sys.exit(f"{option} must be a positive number of seconds")
+        waits[option] = seconds
 radius = float(radius_text)
 if not math.isfinite(radius) or radius <= 0:
     sys.exit("Enter the measured robot radius in metres")
@@ -56,6 +83,8 @@ for name in ("local_costmap", "global_costmap"):
     costmap = config[name][name]["ros__parameters"]
     costmap.pop("footprint", None)
     costmap["robot_radius"] = radius
+    if "--costmap-wait" in waits:
+        costmap["transform_tolerance"] = waits["--costmap-wait"]
     inflation = costmap["inflation_layer"]
     inflation["inflation_radius"] = max(inflation["inflation_radius"], radius + 0.05)
 
@@ -79,10 +108,7 @@ if "collision_monitor" in config:
     monitor = config["collision_monitor"]["ros__parameters"]
     monitor["base_frame_id"] = "base_link"
     if tf_wait:
-        wait_seconds = float(tf_wait)
-        if not math.isfinite(wait_seconds) or wait_seconds <= 0:
-            sys.exit("--tf-wait must be a positive number of seconds")
-        monitor["transform_tolerance"] = wait_seconds
+        monitor["transform_tolerance"] = waits["--tf-wait"]
 elif tf_wait:
     sys.exit("The Nav2 configuration has no collision_monitor")
 

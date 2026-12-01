@@ -1,5 +1,7 @@
 # FridgeBot RGB-D perception — ROS 2 Jazzy
 
+[FridgeBot start menu](../README.md)
+
 A standalone Python version of the perception workflow developed during the lab session: detect a yellow-taped box, estimate its 3D position, express that position in robot coordinates, and display its position and orientation in RViz2.
 
 These files organize the session's scripts into reusable programs, with imports, entry points, comments, and shutdown handling. This is a cleaned reconstruction of the workflow, not a byte-for-byte terminal transcript. The packaged files must be checked once on the robot after download; packaging checks do not replace a hardware test.
@@ -15,7 +17,7 @@ These files organize the session's scripts into reusable programs, with imports,
 | `box_detector_3d.py` | Same detection plus depth-derived XYZ in the camera optical frame | Final point pipeline |
 | `robot_point_transform.py` | Transform camera point to `base_link`; print readable XYZ and report stale data | Run with the 3D detector |
 | `box_pose_rgbd.py` | Estimate full box pose using RGB-D, yellow corners, and a white corner mark; publish a cube | Final pose pipeline |
-| `README.md` | Startup, theory, display configuration, validation, and troubleshooting | This document |
+| `README_week11.md` | Startup, theory, display configuration, validation, and troubleshooting | This document |
 
 **Do not run `yellow_detector_2d.py` and `box_detector_3d.py` together.** They intentionally publish the same debug image and mask topics. The 3D detector supersedes the 2D-only version.
 
@@ -23,15 +25,13 @@ For the full demonstration, run the camera driver, static mount transform, `box_
 
 These are standalone scripts, not an `ament_python` package. You do not need `colcon build` to run them. They publish perception data only; they do not command robot movement.
 
-## 2. Copy into the project
+## 2. Open the perception folder
 
-Extract the ZIP. It contains a folder named `fridgebot_perception`. Copy that folder into your repository, for example:
+Run the Python programs from this folder on the computer specified in each step.
 
 ```bash
-cd ~/MAE6270-FridgeBot/fridgebot_perception
+cd ~/MAE6270-FridgeBot/week11_hw
 ```
-
-All `python3 ...` commands below assume this is your working directory. If you put the folder elsewhere, change the `cd` command accordingly. To upload to GitHub, upload this entire folder, including the README and all five `.py` files. Do not upload generated `__pycache__` directories.
 
 ## 3. Environment and dependencies
 
@@ -47,7 +47,7 @@ If your RealSense driver or other dependencies are in a source-built workspace, 
 Check imports:
 
 ```bash
-cd ~/MAE6270-FridgeBot/fridgebot_perception
+cd ~/MAE6270-FridgeBot/week11_hw
 python3 check_dependencies.py
 ```
 
@@ -159,7 +159,7 @@ An initial “does not appear to be published yet” warning can clear when disc
 ```bash
 source /opt/ros/jazzy/setup.bash
 export ROS_DOMAIN_ID=3
-cd ~/MAE6270-FridgeBot/fridgebot_perception
+cd ~/MAE6270-FridgeBot/week11_hw
 python3 yellow_detector_2d.py
 ```
 
@@ -174,7 +174,7 @@ The image pipeline converts BGR to HSV, thresholds yellow with OpenCV bounds `(1
 ```bash
 source /opt/ros/jazzy/setup.bash
 export ROS_DOMAIN_ID=3
-cd ~/MAE6270-FridgeBot/fridgebot_perception
+cd ~/MAE6270-FridgeBot/week11_hw
 python3 box_detector_3d.py
 ```
 
@@ -255,7 +255,7 @@ A short initial “frame does not exist” during discovery is acceptable if the
 ```bash
 source /opt/ros/jazzy/setup.bash
 export ROS_DOMAIN_ID=3
-cd ~/MAE6270-FridgeBot/fridgebot_perception
+cd ~/MAE6270-FridgeBot/week11_hw
 python3 robot_point_transform.py
 ```
 
@@ -280,7 +280,7 @@ If no successfully transformed detection arrives for more than one second, the t
 ```bash
 source /opt/ros/jazzy/setup.bash
 export ROS_DOMAIN_ID=3
-cd ~/MAE6270-FridgeBot/fridgebot_perception
+cd ~/MAE6270-FridgeBot/week11_hw
 python3 box_pose_rgbd.py
 ```
 
@@ -348,13 +348,13 @@ For PointStamped, set **History Length = 1** if offered, so the view does not ac
 
 For a lightweight final demo, show just the pose image, cube marker, and one point display. Several live images and TF labels can make the GUI slower.
 
-Save the configuration using **File → Save Config As**, for example `fridgebot_perception.rviz`. Then restart it later with:
+To open the repository's RViz preset, run this from the `week11_hw` folder on the base computer:
 
 ```bash
-rviz2 -d fridgebot_perception.rviz
+rviz2 -d rivz_config_week11.rviz
 ```
 
-That `.rviz` file is created by you in RViz; it is not included in this bundle.
+Use **File → Save Config As** to keep a separate copy with your display settings.
 
 ## 12. Topic and frame reference
 
