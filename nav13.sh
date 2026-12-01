@@ -125,7 +125,7 @@ smoother = config["velocity_smoother"]["ros__parameters"]
 smoother["max_velocity"] = [linear_limit, 0.0, turn_limit]
 smoother["min_velocity"] = [-linear_limit, 0.0, -turn_limit]
 controller_server = config["controller_server"]["ros__parameters"]
-controller_server["progress_checker"]["required_movement_radius"] = 0.20
+controller_server["progress_checker"]["required_movement_radius"] = 0.01
 controller = controller_server["FollowPath"]
 if "MPPIController" in controller["plugin"]:
     controller.update(vx_max=linear_limit, vx_min=-linear_limit, wz_max=turn_limit)
