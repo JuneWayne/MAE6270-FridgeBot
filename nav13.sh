@@ -37,13 +37,17 @@ case "${1:-}" in
     autostart=True
     tf_wait=
     costmap_wait=
+    turn_rate=
     if [[ $1 == manual ]]; then
       autostart=False
       tf_wait=0.8
       costmap_wait=0.6
-      if [[ $# == 1 ]]; then set -- manual "$HOME/slam_hw/lab3/lab3.yaml" 0.29; fi
+      if [[ $# == 1 || $2 == --* ]]; then
+        shift
+        set -- manual "$HOME/slam_hw/lab3/lab3.yaml" 0.29 "$@"
+      fi
     fi
-    usage="Use: bash nav13.sh $1 MAP.yaml ROBOT_RADIUS_METRES [--tf-wait SECONDS] [--costmap-wait SECONDS]"
+    usage="Use: bash nav13.sh $1 MAP.yaml ROBOT_RADIUS_METRES [--tf-wait SECONDS] [--costmap-wait SECONDS] [--turn-rate RAD_PER_SEC]"
     if [[ $# -lt 3 ]]; then
       echo "$usage" >&2
       exit 2
@@ -59,6 +63,7 @@ case "${1:-}" in
       case "$1" in
         --tf-wait) tf_wait=$2 ;;
         --costmap-wait) costmap_wait=$2 ;;
+        --turn-rate) turn_rate=$2 ;;
         *) echo "$usage" >&2; exit 2 ;;
       esac
       shift 2
@@ -66,14 +71,14 @@ case "${1:-}" in
     bringup=$(ros2 pkg prefix --share nav2_bringup)
     params=$(mktemp --suffix=.yaml)
     trap 'rm -f -- "$params"' EXIT
-    python3 - "$bringup/params/nav2_params.yaml" "$params" "$radius" "$map_file" "$tf_wait" "$costmap_wait" <<'PY'
+    python3 - "$bringup/params/nav2_params.yaml" "$params" "$radius" "$map_file" "$tf_wait" "$costmap_wait" "$turn_rate" <<'PY'
 import math
 import sys
 from pathlib import Path
 
 import yaml
 
-defaults, target, radius_text, map_file, tf_wait, costmap_wait = sys.argv[1:]
+defaults, target, radius_text, map_file, tf_wait, costmap_wait, turn_rate = sys.argv[1:]
 waits = {}
 for option, value in (("--tf-wait", tf_wait), ("--costmap-wait", costmap_wait)):
     if value:
@@ -149,6 +154,20 @@ if "MPPIController" in controller["plugin"]:
     # Reduce the work for each 50 ms control cycle on the robot computer
     controller["batch_size"] = 1000
     controller["visualize"] = False
+if turn_rate:
+    try:
+        rate = float(turn_rate)
+    except ValueError:
+        sys.exit("--turn-rate requires a number in rad/s")
+    if not 0 < rate <= turn_limit:
+        sys.exit(f"--turn-rate must be greater than zero and at most {turn_limit} rad/s")
+    # Use the rotation shim to align the robot before the primary controller follows the path
+    controller["primary_controller"] = controller["plugin"]
+    controller["plugin"] = "nav2_rotation_shim_controller::RotationShimController"
+    controller["rotate_to_heading_angular_vel"] = rate
+    controller["rotate_to_goal_heading"] = True
+    # Ramp from the last turn command so a stationary wheel can overcome static friction
+    controller["closed_loop"] = False
 Path(target).write_text(yaml.safe_dump(config, sort_keys=False))
 PY
     ros2 launch nav2_bringup bringup_launch.py map:="$map_file" params_file:="$params" \

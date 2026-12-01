@@ -46,6 +46,8 @@ During path following, Nav2 counts a position change of more than 0.01 m as prog
 
 The controller runs at a target rate of 20 Hz. MPPI evaluates 1000 candidate paths per cycle. Candidate path visualization is off to reduce CPU load. RViz shows the planned path on `/plan`.
 
+For a robot that stalls during a turn, use `bash nav13.sh manual --turn-rate 1.0` at step 5. This trial uses the Nav2 rotation shim. For a new path with a heading error above 45 degrees, the shim requests an in-place turn. It also controls the final turn at the goal. The target is 1.0 rad/s (about 57 degrees/s). The shim increases the command gradually and checks the costmap for collisions. MPPI controls the remaining path. Use `bash nav13.sh manual` to return to the original mode.
+
 See the [Week 13 handoff](HANDOFF.md) for the test results and the open turn failure.
 
 ## Load the view and set the initial pose
