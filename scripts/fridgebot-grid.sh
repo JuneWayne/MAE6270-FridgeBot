@@ -71,12 +71,12 @@ from tf2_msgs.msg import TFMessage
 
 
 class TfDelayProbe(Node):
-    def __init__(self, params, scan_rate, trial):
-        super().__init__('tf_delay_probe')
+    def __init__(self, params, scan_rate, trial, name='tf_delay_probe'):
+        super().__init__(name)
         self.edges = [(params['map_frame'], params['odom_frame']),
                       (params['odom_frame'], params['base_frame'])]
         self.stamps = {}
-        self.has_map = False
+        self.map_size = None
         self.scan_rate = scan_rate
         self.next_scan = 0.0
         self.scan_topic = params['scan_topic']
@@ -99,7 +99,14 @@ class TfDelayProbe(Node):
             self.next_scan = now + 1 / self.scan_rate
 
     def record_map(self, grid):
-        self.has_map = grid.info.width > 0 and grid.info.height > 0
+        self.map_size = (grid.info.width, grid.info.height)
+
+    def readiness(self, seen):
+        size = 'no message' if self.map_size is None else '%d x %d' % self.map_size
+        parts = [f'map: {size}']
+        for (parent, child), stamps in zip(self.edges, seen):
+            parts.append(f'{parent} -> {child}: {len(stamps)} distinct stamps')
+        return '; '.join(parts)
 
     def record_tf(self, message):
         for transform in message.transforms:
@@ -139,8 +146,8 @@ class TfDelayProbe(Node):
             for history, stamp in zip(seen, stamps):
                 history.add(stamp)
 
-        if not self.has_map or min(map(len, seen)) < 2:
-            raise RuntimeError('No occupancy grid or no advancing transform')
+        if not self.map_size or min(self.map_size) == 0 or min(map(len, seen)) < 2:
+            raise RuntimeError(self.readiness(seen))
         if len(ages) < seconds * 10:
             raise RuntimeError('Probe collected fewer than 10 samples per second')
 
@@ -470,6 +477,37 @@ if [[ "${1:-}" == resume ]]; then
         break
     done
     [[ "${1:-}" == --resume ]] || exit 1
+fi
+
+if [[ "${1:-}" == diagnose ]]; then
+    source "$work/scripts/ros_env.sh"
+    python3 - <<'PYTHON'
+from pathlib import Path
+from time import monotonic
+
+import rclpy
+import yaml
+
+from fridgebot.navigation.tf_delay_probe import TfDelayProbe
+
+params = yaml.safe_load(Path('config/slam.yaml').read_text())['slam_toolbox']['ros__parameters']
+rclpy.init()
+probe = TfDelayProbe(params, 0, 0, name='tf_sweep_diagnostic')
+try:
+    print('Checking the current map and TF for 10 seconds', flush=True)
+    seen = [set(), set()]
+    end = monotonic() + 10
+    while monotonic() < end:
+        rclpy.spin_once(probe, timeout_sec=0.1)
+        for edge, history in zip(probe.edges, seen):
+            if edge in probe.stamps:
+                history.add(probe.stamps[edge])
+    print(probe.readiness(seen))
+finally:
+    probe.destroy_node()
+    rclpy.try_shutdown()
+PYTHON
+    exit
 fi
 
 if [[ "${1:-}" == interfaces ]]; then
