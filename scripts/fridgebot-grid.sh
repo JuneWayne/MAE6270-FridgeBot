@@ -169,6 +169,7 @@ cat > "$work/fridgebot/navigation/sweep_tf_delay.py" <<'FRIDGEBOT_FILE'
 import argparse
 import csv
 import itertools
+import json
 import math
 import os
 import signal
@@ -270,7 +271,9 @@ def main():
     parser.add_argument('--seconds', type=float, default=30, help='Measurement time per trial')
     parser.add_argument('--target-ms', type=float, default=0,
                         help='Maximum absolute delay allowed for both transforms in milliseconds')
-    parser.add_argument('--output-dir', type=Path, help='New directory for results and launch logs')
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument('--output-dir', type=Path, help='New directory for results and launch logs')
+    destination.add_argument('--resume', type=Path, help='Continue from the first unfinished trial in this directory')
     parser.add_argument('--list', action='store_true', help='Show the trials and exit')
     args = parser.parse_args()
     if args.voxel_range or args.timeout_range:
@@ -334,7 +337,9 @@ def main():
                     raise RuntimeError('The voxel test requires a live /velodyne_points publisher')
         finally:
             node.destroy_node()
-        if args.output_dir is None:
+        if args.resume is not None:
+            directory = args.resume.expanduser().resolve()
+        elif args.output_dir is None:
             directory = Path(tempfile.mkdtemp(prefix='tf-sweep-', dir=Path.home()))
         else:
             directory = args.output_dir.resolve()
@@ -346,20 +351,58 @@ def main():
                   'scan_age_p95_ms', 'input_abs_p95_ms', 'tf_abs_p95_ms', 'tf_abs_max_ms',
                   'within_target', 'error']
         completed = []
-        with (directory / 'results.csv').open('w', newline='') as output:
+        csv_path = directory / 'results.csv'
+        settings_path = directory / 'sweep-settings.json'
+        settings = dict(trials=[list(trial) for trial in trials], slam=params,
+                        seconds=args.seconds, warmup=args.warmup, target_ms=args.target_ms)
+        saved = 0
+        if args.resume:
+            if settings_path.exists() and json.loads(settings_path.read_text()) != settings:
+                raise RuntimeError('Use the same grid, timing and SLAM settings as the saved run')
+            with csv_path.open(newline='') as previous:
+                reader = csv.DictReader(previous, strict=True)
+                if reader.fieldnames != fields:
+                    raise RuntimeError('Unexpected results.csv header')
+                for number, row in enumerate(reader, 1):
+                    if None in row or None in row.values() or row['trial'] != str(number) or number > len(trials):
+                        raise RuntimeError(f'Incomplete or unexpected CSV row for trial {number}')
+                    key = tuple(float(row[name]) if row[name] else None for name in
+                                ('scan_rate_hz', 'publish_period_s', 'voxel_size_m', 'requested_timeout_s'))
+                    if key != trials[number - 1]:
+                        raise RuntimeError(f'Trial {number} used different settings in the saved run')
+                    if row['status'] == 'ok':
+                        for name in ('scan_rate_hz', 'publish_period_s', 'applied_timeout_s',
+                                     'tf_abs_p95_ms', 'tf_abs_max_ms', 'input_abs_p95_ms'):
+                            row[name] = float(row[name])
+                        meets_target = row['tf_abs_max_ms'] <= args.target_ms
+                        if row['within_target'] != str(meets_target):
+                            raise RuntimeError('Use the same delay target as the saved run')
+                        row['within_target'] = meets_target
+                        completed.append(row)
+                    elif row['status'] != 'invalid':
+                        raise RuntimeError(f'Unknown status for saved trial {number}')
+                    saved = number
+            print(f'Keeping {saved} saved trials out of {len(trials)}', flush=True)
+        if not settings_path.exists():
+            settings_path.write_text(json.dumps(settings, indent=2))
+        with csv_path.open('a' if args.resume else 'x', newline='') as output:
             writer = csv.DictWriter(output, fieldnames=fields)
-            writer.writeheader()
-            output.flush()
-            for number, trial in enumerate(trials, 1):
+            if not args.resume:
+                writer.writeheader()
+                output.flush()
+            for number, trial in enumerate(trials[saved:], saved + 1):
                 rate, period, voxel, wait = trial
                 row = dict(trial=number, scan_rate_hz=rate, publish_period_s=period,
                            voxel_size_m=voxel, requested_timeout_s=wait)
                 print(f'Starting trial {number}/{len(trials)}', flush=True)
+                trial_dir = directory
+                if (directory / f'trial-{number}.yaml').exists():
+                    trial_dir = Path(tempfile.mkdtemp(prefix=f'retry-{number}-', dir=directory))
                 try:
-                    metrics = run_trial(params, trial, number, directory, args)
+                    metrics = run_trial(params, trial, number, trial_dir, args)
                 except RuntimeError as error:
                     row.update(status='invalid', error=str(error))
-                    print(f'Trial {number} invalid: {error}. See trial-{number}-*.log', flush=True)
+                    print(f'Trial {number} invalid: {error}. See {trial_dir}/trial-{number}-*.log', flush=True)
                 else:
                     row.update(metrics, status='ok',
                                within_target=metrics['tf_abs_max_ms'] <= args.target_ms)
@@ -393,7 +436,7 @@ if __name__ == '__main__':
         sys.exit(main())
     except KeyboardInterrupt:
         sys.exit(130)
-    except (OSError, RuntimeError, LookupError) as error:
+    except (OSError, RuntimeError, LookupError, ValueError, csv.Error) as error:
         sys.exit(str(error))
 FRIDGEBOT_FILE
 cat > "$work/scripts/sweep_tf_delay.sh" <<'FRIDGEBOT_FILE'
@@ -405,6 +448,29 @@ exec 9>"${XDG_RUNTIME_DIR:-/tmp}/fridgebot-tf-sweep-${UID}-${ROS_DOMAIN_ID}.lock
 flock -n 9 || { echo 'Another transform test is running' >&2; exit 1; }
 exec python3 -m fridgebot.navigation.sweep_tf_delay "$@"
 FRIDGEBOT_FILE
+
+if [[ "${1:-}" == resume ]]; then
+    shift
+    shopt -s nullglob
+    runs=("$HOME"/tf-sweep-*/results.csv)
+    if (( ${#runs[@]} == 0 )); then
+        echo 'No saved grid searches under ~/tf-sweep-*' >&2
+        exit 1
+    fi
+    choices=()
+    for results in "${runs[@]}"; do
+        count=$(awk 'END {print (NR > 0 ? NR - 1 : 0)}' "$results")
+        choices+=("$count saved trials  ${results%/results.csv}")
+    done
+    PS3='Select the run number: '
+    select choice in "${choices[@]}"; do
+        [[ -n "$choice" ]] || continue
+        results=${runs[REPLY-1]}
+        set -- --resume "${results%/results.csv}" "$@"
+        break
+    done
+    [[ "${1:-}" == --resume ]] || exit 1
+fi
 
 if [[ "${1:-}" == interfaces ]]; then
     shift
