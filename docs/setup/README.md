@@ -1,41 +1,40 @@
-# Set up the robot and base computers
+# Computer setup
 
-[FridgeBot start menu](../../README.md)
+Use Ubuntu with ROS 2 Jazzy on both computers. [ROS 2 installation](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
 
-Use Ubuntu with ROS 2 Jazzy. Install the Jazzy packages under `/opt/ros/jazzy` on each computer. [ROS 2 installation](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
-
-1. Put this repository on both computers. For a new copy, run:
-
-   ```bash
-   git clone https://github.com/JuneWayne/MAE6270-FridgeBot.git
-   ```
-
-2. Connect both computers to the same robot Wi-Fi network. In VMware, use a bridged adapter on that network.
-3. On the robot, use the wired Ethernet interface for the Velodyne. Set it to an unused address on the LiDAR subnet.
-4. Open each terminal in the repository root. Use the actual folder name on that computer.
-
-   ```bash
-   cd ~/MAE6270-FridgeBot
-   source ros_env.sh
-   ```
-
-The launch scripts load this environment. Source it yourself for direct `ros2` and `python3` commands. It sets `ROS_DOMAIN_ID=3`, sets discovery to `SUBNET`, and unsets `ROS_LOCALHOST_ONLY`.
+1. Put the same project files on both computers. For a new copy, use `git clone https://github.com/JuneWayne/MAE6270-FridgeBot.git`.
+2. Connect both computers to the robot Wi-Fi network.
+3. If you use VMware, select a bridged network adapter.
+4. Connect the robot Ethernet port to the Velodyne LiDAR.
+5. Set the Ethernet interface to an unused address on the LiDAR subnet.
 
 ## Install packages once
 
-Run `sudo apt update` on each computer first. Install the packages for the task.
+Run `sudo apt update` on each computer. Install the packages for your task.
 
-| Task | Computer | Command |
+| Computer | Task | Command |
 |---|---|---|
-| Motor control | Robot | `sudo apt install python3-serial` |
-| Joystick and RViz | Base | `sudo apt install ros-jazzy-joy ros-jazzy-rviz2` |
-| Velodyne driver | Robot | `sudo apt install ros-jazzy-velodyne` |
-| D435i RGB-D driver | Robot | `sudo apt install ros-jazzy-realsense2-camera` |
-| RTAB-Map, odometry, and map export | Robot | `sudo apt install ros-jazzy-rtabmap-ros ros-jazzy-rtabmap ros-jazzy-nav2-map-server netpbm` |
-| Week 13 navigation | Robot | `sudo apt install ros-jazzy-navigation2 ros-jazzy-nav2-bringup python3-yaml` |
+| Robot | Motor control | `sudo apt install python3-serial` |
+| Robot | Velodyne LiDAR | `sudo apt install ros-jazzy-velodyne` |
+| Robot | Live navigation | `sudo apt install ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-slam-toolbox ros-jazzy-rtabmap-odom python3-yaml` |
+| Robot | D435i camera driver | `sudo apt install ros-jazzy-realsense2-camera` |
+| Robot | Week 12 mapping and export | `sudo apt install ros-jazzy-rtabmap-ros ros-jazzy-rtabmap ros-jazzy-nav2-map-server netpbm` |
+| Base | Joystick and RViz | `sudo apt install ros-jazzy-joy ros-jazzy-rviz2` |
 
-For the color camera and dashboard, install the packages listed in the [dashboard guide](../sensors/README.md#install-the-sensor-display-packages-once). Prepare the [Arduino firmware](../control/README.md#prepare-the-arduino) before first use.
+For live navigation, use the robot packages for motor control, Velodyne LiDAR, and navigation. Install RViz on the base computer. [Dashboard packages](../sensors/README.md#install-the-sensor-display-packages-once) · [Arduino firmware](../control/README.md#prepare-the-arduino)
 
-## Check discovery
+## Prepare each terminal
 
-In a sourced terminal, run `ros2 topic list` on the robot and the base. If a topic appears only on the robot, check the base Wi-Fi adapter and ROS domain. If the lab uses a static peer, set `export ROS_STATIC_PEERS=172.16.0.5` in the base terminal before you start RViz or the dashboard. Use the robot's current Wi-Fi address. For the reverse direction, use the base Wi-Fi address on the robot.
+1. Open the project folder. On this computer, use `cd ~/human_machine_interface`. A new clone normally uses `MAE6270-FridgeBot`.
+2. Run `source scripts/ros_env.sh`.
+
+The script selects Jazzy, ROS domain 3, and subnet discovery. Run subsequent commands from this folder unless the guide specifies another folder.
+
+## Check the network
+
+1. Start the required sensor on the robot.
+2. Run `ros2 topic list` on the robot.
+3. Run `ros2 topic list` on the base.
+4. If the sensor topic appears only on the robot, check the Wi-Fi connection and ROS domain.
+
+If the lab uses static peers, set `ROS_STATIC_PEERS` to the other computer's Wi-Fi address before starting ROS programs. For example, use `export ROS_STATIC_PEERS=172.16.0.5` on the base only if that is the robot address.

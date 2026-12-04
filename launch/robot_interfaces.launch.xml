@@ -1,0 +1,24 @@
+<launch>
+  <let name="project_dir" value="$(dirname)/.."/>
+  <arg name="port" default="/dev/ttyACM0"/>
+  <!-- These values describe the lab mount in metres and radians -->
+  <arg name="x" default="0"/>
+  <arg name="y" default="0"/>
+  <arg name="z" default="0.96"/>
+  <arg name="yaw" default="3.14159"/>
+  <arg name="pitch" default="0"/>
+  <arg name="roll" default="0"/>
+
+  <executable cwd="$(var project_dir)" cmd="python3 -m fridgebot.drive.robot_motor --ros-args -p port:=$(var port)"
+              name="motor_interface" output="screen" on_exit="shutdown"/>
+  <node pkg="tf2_ros" exec="static_transform_publisher" name="lidar_mount"
+        args="--frame-id base_link --child-frame-id velodyne
+              --x $(var x) --y $(var y) --z $(var z)
+              --yaw $(var yaw) --pitch $(var pitch) --roll $(var roll)"
+        on_exit="shutdown"/>
+  <include file="$(find-pkg-share velodyne)/launch/velodyne-all-nodes-VLP16-launch.py"/>
+
+  <!-- Use the 3D cloud for odometry and leave the 2D scan for SLAM -->
+  <executable cmd="bash $(var project_dir)/scripts/vlp16.sh odom --max-translation 0.8 --match-distance 0.3 --voxel-size 0.10"
+              name="lidar_odometry" output="screen" on_exit="shutdown"/>
+</launch>

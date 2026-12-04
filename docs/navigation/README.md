@@ -1,88 +1,134 @@
-# Navigate with a saved lab map
+# Live navigation and autonomous return
 
-[FridgeBot start menu](../../README.md)
-
-Use one exported 2D map for Week 13. The robot runs Nav2 and AMCL. The base runs RViz. AMCL uses the saved map and the live laser scan to estimate the robot pose. LiDAR odometry measures motion between poses.
+SLAM Toolbox builds a new map from the live LiDAR scan. Nav2 uses this map for the outbound trip and the return trip.
 
 ## Prepare the robot
 
-1. Complete the [computer and package setup](../setup/README.md#install-packages-once).
-2. On the robot, put the map YAML beside its image. For the team's Velodyne run, use `~/slam_hw/lab3/lab3.yaml` and `lab3.pgm`. If you have only the database from this run, use `bash vlp16.sh export lab3`. [Map export](../mapping/README.md#6-save-the-results)
-3. Stop any previous Nav2, mapping, or standalone odometry launch. Keep only one publisher for each transform.
-4. Stop joystick control and queued motion commands. Nav2 will supply the velocity commands.
-5. Connect the Arduino and LiDAR. Switch on motor and LiDAR power.
-6. In each new terminal, run `cd ~/MAE6270-FridgeBot`. Before a direct `ros2` command, run `source ros_env.sh`.
+1. Complete the [computer setup](../setup/README.md#install-packages-once).
+2. Stop previous mapping, navigation, and joystick programs.
+3. Connect Arduino board 0 at `/dev/ttyACM0`.
+4. Connect the Velodyne VLP-16.
+5. Switch on LiDAR power.
 
-<a id="start-five-robot-terminals"></a>
+## Check the LiDAR mount
 
-## Start Nav2 and send a goal
+These are the launch defaults from `base_link` to `velodyne`. The physical mount still needs verification. [Robot launch file](../../launch/robot_interfaces.launch.xml)
 
-Run these steps in order from the project folder. Keep robot terminals 1 through 5 open. Use robot terminal 6 for both `localize` and `navigate`.
-
-| Step | Where | Action |
-|---|---|---|
-| 1 | Robot 1 | Run `bash start_robot.sh` to start the motor interface. |
-| 2 | Robot 2 | Run `bash nav13.sh lidar` to start the Velodyne. |
-| 3 | Robot 3 | Run `bash nav13.sh mount 0 0 0.96 3.14159 0 0` to set the LiDAR mount transform. |
-| 4 | Robot 4 | Run `bash nav13.sh odom --max-translation 0.8 --match-distance 0.3 --voxel-size 0.10` to start odometry. |
-| 5 | Robot 5 | Run `bash nav13.sh manual` to launch Nav2 for the saved lab3 map. |
-| 6 | Robot 6 | Run **`bash nav13.sh localize`** to activate the map server and AMCL. |
-| 7 | Robot 6 | Wait for `success=True`. |
-| 8 | Base terminal | Run `bash nav13.sh view` if the navigation view is closed. |
-| 9 | Base RViz | Select **2D Pose Estimate** when the saved map appears. |
-| 10 | Base RViz | Drag from the robot’s position toward its physical front. |
-| 11 | Robot 6 | Run **`bash nav13.sh navigate`** to activate the navigation action servers. |
-| 12 | Robot 6 | Wait for `success=True`. |
-| 13 | Base RViz | Select **2D Goal Pose**. |
-| 14 | Base RViz | Drag from the destination in the desired final direction. |
-
-**Already set the initial pose in this session?** If `localize` returned `success=True` and AMCL printed `Setting pose`, continue at step 11.
-
-The mount arguments are `X Y Z YAW PITCH ROLL`. Measure from the `base_link` origin to the LiDAR scan origin. Use metres for position and radians for angles. The example assumes a centered, level mount at a height of 0.96 m. The 180° yaw assumes the LiDAR forward axis points toward the rear of the robot. The radius of 0.29 m assumes 29 cm from the center to the farthest part of this robot.
-
-`manual` uses `~/slam_hw/lab3/lab3.yaml` and a radius of 0.29 m. The collision monitor transform tolerance is 0.8 s. Both costmap transform tolerances are 0.6 s. To change these values, use `bash nav13.sh manual MAP.yaml RADIUS --tf-wait SECONDS --costmap-wait SECONDS`. The existing `nav` command starts both groups automatically.
-
-During path following, Nav2 counts a position change of more than 0.01 m as progress. The Jazzy default time limit is 10 s.
-
-The controller runs at a target rate of 20 Hz. MPPI evaluates 1000 candidate paths per cycle. Candidate path visualization is off to reduce CPU load. RViz shows the planned path on `/plan`.
-
-For a robot that stalls during a turn, use `bash nav13.sh manual --turn-rate 1.0` at step 5. This trial uses the Nav2 rotation shim. For a new path with a heading error above 45 degrees, the shim requests an in-place turn. It also controls the final turn at the goal. The target is 1.0 rad/s (about 57 degrees/s). The shim increases the command gradually and checks the costmap for collisions. MPPI controls the remaining path. Use `bash nav13.sh manual` to return to the original mode.
-
-See the [Week 13 handoff](HANDOFF.md) for the test results and the open turn failure.
-
-## Load the view and set the initial pose
-
-Use **Global Options → Fixed Frame** = `map`. Enable **Saved lab map** for `/map`. Enable **Live laser scan** to see the scan against walls and doorways.
-
-## Check the forward direction
-
-Use this check if the robot appears to face backward. Keep the robot stationary.
-
-1. In RViz, set **Fixed Frame** to `base_link`.
-2. Add an **Axes** display. The red axis points forward.
-3. Put a tall box in front of the robot. Use a box that reaches the scan height.
-4. Move the box sideways. Identify its points on **Live laser scan**.
-5. If the points appear in front, keep the mount yaw. Restore **Fixed Frame** to `map`. Set **2D Pose Estimate** in the actual heading.
-6. If the points appear directly behind, stop terminal 3. If the LiDAR forward axis points toward the front of the robot, use zero yaw. Run `bash nav13.sh mount 0 0 0.96 0 0 0` in that terminal. Repeat the box test before you set the initial pose.
-
-## Record the run and stop
-
-**Planned path** shows the blue path on `/plan`. **Travelled trajectory** shows the red odometry arrows on `/odom`. For Week 13, record the RViz paths and the physical robot as it travels to the goal.
-
-1. Cancel any active goal.
-2. Wait for the robot to stop.
-3. Stop the robot launches with **Ctrl+C**, starting with Nav2.
-4. Switch off motor power.
-
-## Find a startup or motion problem
-
-| Symptom | Action |
+| Position from the base origin | Rotation about the base axes |
 |---|---|
-| No saved map in RViz | Check `ros2 param get /map_server yaml_filename` on the robot. For lab3 it should show `/home/victor/slam_hw/lab3/lab3.yaml`. If a different user's path appears, check for a second Nav2 launch. Read the first map server error. Verify the YAML's `image` entry. |
-| The scan appears but the map frame is missing | Confirm the map server is active. Set the initial pose. Check `ros2 run tf2_ros tf2_echo map base_link` for changing timestamps. |
-| Odometry cannot transform the scan cloud | Check `ros2 run tf2_ros tf2_echo base_link velodyne`. Verify the mount terminal is running. |
-| Goal rejected or no path | Check the lifecycle states of `/planner_server` and `/bt_navigator`. Read the first failure in the Nav2 terminal. Run one Nav2 stack on the robot. |
-| Blue path but collision monitor stops the robot | Read the first transform or sensor error. For future extrapolation on odometry, run `ros2 run tf2_ros tf2_monitor odom base_link` on the robot. Compare its delay with `ros2 topic hz /odom` and the ICP log at the stop. Keep the collision monitor enabled. |
-| Blue path but wheels do not turn | Run `bash monitor_cmd_vel.sh`. Check for a nonzero velocity command. Check the motor interface for an Arduino reply. The navigation speed limits come from the [joystick settings](../../config/week8_joystick.yaml). |
+| X forward = 0 m | Roll about X = 0 rad |
+| Y left = 0 m | Pitch about Y = 0 rad |
+| Z up = 0.96 m | Yaw about Z = 3.14159 rad (180°) |
 
-[Return to the start menu](../../README.md)
+1. Measure the position of the LiDAR scan origin from the `base_link` origin.
+2. Check the direction of the sensor axes. The defaults assume a level sensor with its X axis toward the rear.
+3. If a value differs, add the measured argument to the robot interface command below. Use metres and radians.
+
+For example, a level sensor with its X axis toward the front uses `yaw:=0`. The robot radius is **0.35 m** in both costmaps. [Costmap settings](../../fridgebot/navigation/navigation_params.py)
+
+## Start navigation
+
+Switch on motor power. Open each terminal in the project folder. Run `source scripts/ros_env.sh` in each terminal. Keep all four programs open.
+
+**Robot terminal 1 — Robot interfaces**
+
+```bash
+ros2 launch ./launch/robot_interfaces.launch.xml
+```
+
+**Robot terminal 2 — Nav2 and waypoint control**
+
+```bash
+bash scripts/start_navigation.sh
+```
+
+**Robot terminal 3 — Live SLAM**
+
+Start this command immediately after Nav2 starts.
+
+```bash
+ros2 launch slam_toolbox online_async_launch.py \
+  slam_params_file:="$PWD/config/slam.yaml" \
+  use_sim_time:=false
+```
+
+**Base terminal — RViz**
+
+```bash
+rviz2 -d config/live_navigation.rviz
+```
+
+## Check the live map and Home
+
+Keep the robot stationary until **Home** appears in RViz. **Home** is the first robot pose that the mission node records in the map frame.
+
+Open robot terminal 4 in the project folder. Run `source scripts/ros_env.sh`. Use this terminal for the checks and the return command.
+
+| Check | Expected result |
+|---|---|
+| `ros2 topic info /map --verbose` | One publisher named `slam_toolbox` |
+| `ros2 lifecycle get /bt_navigator` | `active` |
+| `ros2 param get /local_costmap/local_costmap robot_radius` | `0.35` |
+| `ros2 param get /global_costmap/global_costmap robot_radius` | `0.35` |
+| `ros2 run tf2_ros tf2_echo map base_link` | Robot position and orientation. Press **Ctrl+C** to end this check. |
+
+## Drive to the destination
+
+1. Start a screen recording of the RViz window before selecting the first waypoint.
+2. Select **2D Goal Pose**.
+3. Drag from a clear point on the live map in the desired final direction.
+4. Wait for the numbered label. **W1** identifies the first reached waypoint.
+5. Repeat steps 2 through 4 for each remaining waypoint.
+6. At the destination, stop the recording.
+
+## Return to Home
+
+1. Start a second screen recording of the RViz window.
+2. In robot terminal 4, run the return command once.
+
+   ```bash
+   ros2 service call /route/return std_srvs/srv/Trigger '{}'
+   ```
+
+3. Check for `success=True`. This indicates that the return has started.
+4. Wait for **Home reached** in RViz.
+5. Stop the recording.
+
+For Home → W1 → W2 → W3, the return is W3 → W2 → W1 → Home. Nav2 plans each leg on the live map. If a leg fails, the sequence stops. Read the error in robot terminal 2. After correcting the cause, repeat the return command to retry that leg.
+
+## Capture the RViz screenshot
+
+1. Enable **Live SLAM map**.
+2. Enable **Waypoints and trajectory**.
+3. Capture all waypoint labels and both trajectories in one RViz screenshot.
+
+Blue shows the measured outbound trajectory. Red shows the measured return trajectory. The green arrow shows the robot pose. **Planned path** shows the current Nav2 plan.
+
+## Stop the run
+
+If you need to cancel an active goal, use robot terminal 4.
+
+```bash
+ros2 service call /navigate_to_pose/_action/cancel_goal action_msgs/srv/CancelGoal '{}'
+```
+
+1. Wait for the robot to stop.
+2. If you need the final map, run `ros2 run nav2_map_server map_saver_cli -f ~/navigation_run1`. Use a new file name.
+3. Press **Ctrl+C** in robot terminal 2.
+4. Press **Ctrl+C** in robot terminal 3.
+5. Press **Ctrl+C** in robot terminal 1.
+6. Switch off motor power.
+7. Close RViz.
+
+If a turn fails, compare `angular.z` before and after the collision monitor. Use `ros2 topic echo /cmd_vel_smoothed` and `bash scripts/monitor_cmd_vel.sh` in separate terminals. Check the collision monitor and odometry logs at the time of the stop. The cause of the earlier physical turn failure is unknown.
+
+## Comparison with the Nav2 tutorial
+
+The [Nav2 tutorial](https://docs.nav2.org/rolling/tutorials/general_tutorials/navigation2_with_slam/navigation2_with_slam/#tutorial-steps) uses ROS 2 Rolling. FridgeBot uses Jazzy.
+
+| Tutorial step | FridgeBot configuration |
+|---|---|
+| Start the robot interfaces | The FridgeBot launch starts the motor interface, the LiDAR driver, the mount transform, and LiDAR odometry. [Launch file](../../launch/robot_interfaces.launch.xml) |
+| Start Nav2 | The startup script applies the robot settings. The local launch uses the official `bringup_launch.py` with `use_localization:=False`. AMCL and the saved-map server stay off. The Jazzy launch omits `use_keepout_zones` and `use_speed_zones`. [Startup script](../../scripts/start_navigation.sh) · [Local launch](../../launch/navigation.launch.xml) · [Jazzy launch](https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_bringup/launch/bringup_launch.py) |
+| Start SLAM | The official `online_async_launch.py` uses the robot clock. SLAM Toolbox reads `/scan` and publishes `/map` and the `map → odom` transform. [SLAM settings](../../config/slam.yaml) |
+| Send a goal | The tutorial uses RViz or `/goal_pose`. The FridgeBot RViz view sends each click to `/route/waypoint`. The mission node calls `/navigate_to_pose` and records successful goals for `/route/return`. [RViz view](../../config/live_navigation.rviz) · [Mission node](../../fridgebot/navigation/waypoint_mission.py) |

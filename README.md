@@ -1,56 +1,36 @@
-# FridgeBot startup
+# FridgeBot
 
-Connect both computers to the robot Wi-Fi network. Keep each long-running process in its own terminal. In each terminal, open the project folder:
+## Live navigation
 
-```bash
-cd ~/MAE6270-FridgeBot
-```
+FridgeBot uses ROS 2 Jazzy. SLAM Toolbox builds a new map during each run. Nav2 drives the robot to each selected waypoint.
 
-## Make a map (SLAM)
+1. Set up both computers. [Computer setup](docs/setup/README.md)
+2. Check the LiDAR mount. [Mount settings](docs/navigation/README.md#check-the-lidar-mount)
+3. Start the robot interfaces, Nav2, SLAM Toolbox, and RViz in order. [Terminal commands](docs/navigation/README.md#start-navigation)
+4. Wait for **Home** and an active Nav2 navigator. [Startup checks](docs/navigation/README.md#check-the-live-map-and-home)
+5. Select one waypoint at a time with **2D Goal Pose**. Wait for each waypoint label before selecting the next goal.
+6. At the destination, start the autonomous return. [Return command](docs/navigation/README.md#return-to-home)
 
-Choose one sensor column. Run its commands from top to bottom. Use a new run name for each map.
+The robot visits the previous waypoints in reverse order. RViz shows **Home reached** at the end. [Recording and shutdown](docs/navigation/README.md#capture-the-rviz-screenshot) · [Nav2 tutorial comparison](docs/navigation/README.md#comparison-with-the-nav2-tutorial)
 
-| Computer | Velodyne VLP-16 | RealSense D435i |
-|---|---|---|
-| Robot | `bash start_robot.sh` | `bash start_robot.sh` |
-| Robot | `bash vlp16.sh lidar` | `bash d435i.sh camera` |
-| Robot | `bash vlp16.sh map lab4 --max-translation 0.8` | `bash d435i.sh map lab4` |
-| Base | `bash vlp16.sh view` | `bash d435i.sh view` |
-| Base | `bash start_base.sh` | `bash start_base.sh` |
+## Other procedures
 
-Drive with the joystick. The Arduino controls the motors. LiDAR odometry matches laser scans to estimate motion. Camera odometry uses color features and aligned depth. RTAB-Map uses the motion estimate to build the map. RViz shows the map.
+| Task | Guide |
+|---|---|
+| Set up the Arduino or drive with the joystick | [Motor control](docs/control/README.md) |
+| Display the camera image and LiDAR points | [Sensor dashboard](docs/sensors/README.md) |
+| Make the two Week 12 maps | [RTAB-Map procedure](docs/mapping/README.md) |
+| Detect the Week 11 box | [Box detection](coursework/week11_hw/README_week11.md) |
 
-At the end of the run, stop the robot. Press **Ctrl+C** in the mapper terminal. Wait for the prompt. Export the grid on the robot with `bash vlp16.sh export lab4` or `bash d435i.sh export lab4`.
+## Project folders
 
-## Navigate on a saved map (Nav2)
+| Folder | Contents |
+|---|---|
+| `fridgebot/` | Drive, sensor, and navigation programs |
+| `scripts/` | Startup and map export commands |
+| `launch/`, `config/` | ROS launch files, parameters, and RViz views |
+| `hardware/` | Arduino firmware |
+| `docs/`, `tests/` | Operating guides and software tests |
+| `coursework/` | Earlier labs, lectures, reports, and presentations |
 
-Run these steps in order from the project folder. Keep robot terminals 1 through 5 open. Use robot terminal 6 for both `localize` and `navigate`.
-
-| Step | Where | Action |
-|---|---|---|
-| 1 | Robot 1 | Run `bash start_robot.sh` to start the motor interface. |
-| 2 | Robot 2 | Run `bash nav13.sh lidar` to start the Velodyne. |
-| 3 | Robot 3 | Run `bash nav13.sh mount 0 0 0.96 3.14159 0 0` to set the LiDAR mount transform. |
-| 4 | Robot 4 | Run `bash nav13.sh odom --max-translation 0.8 --match-distance 0.3 --voxel-size 0.10` to start odometry. |
-| 5 | Robot 5 | Run `bash nav13.sh manual` to launch Nav2 for the saved lab3 map. |
-| 6 | Robot 6 | Run **`bash nav13.sh localize`** to activate the map server and AMCL. |
-| 7 | Robot 6 | Wait for `success=True`. |
-| 8 | Base terminal | Run `bash nav13.sh view` if the navigation view is closed. |
-| 9 | Base RViz | Select **2D Pose Estimate** when the saved map appears. |
-| 10 | Base RViz | Drag from the robot’s position toward its physical front. |
-| 11 | Robot 6 | Run **`bash nav13.sh navigate`** to activate the navigation action servers. |
-| 12 | Robot 6 | Wait for `success=True`. |
-| 13 | Base RViz | Select **2D Goal Pose**. |
-| 14 | Base RViz | Drag from the destination in the desired final direction. |
-
-**Already set the initial pose in this session?** If `localize` returned `success=True` and AMCL printed `Setting pose`, continue at step 11.
-
-See the mount assumptions and RViz settings in the [navigation guide](docs/navigation/README.md).
-
-**Current status.** Joystick control works. Nav2 completed goals in earlier runs. In the latest run, the wheels stayed still at turns. See the [Week 13 handoff](docs/navigation/HANDOFF.md).
-
-## Guides
-
-[Setup](docs/setup/README.md) · [Motors and joystick](docs/control/README.md) · [Camera and LiDAR dashboard](docs/sensors/README.md) · [Mapping and export](docs/mapping/README.md) · [Navigation](docs/navigation/README.md) · [Box detection](week11_hw/README_week11.md)
-
-Team members: Ethan Cao, Eric He, Ray Fang, and Katherine Craig.
+Team members are Ethan Cao, Eric He, Ray Fang, and Katherine Craig.

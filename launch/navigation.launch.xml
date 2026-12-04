@@ -1,0 +1,10 @@
+<launch>
+  <arg name="params_file"/>
+  <executable cwd="$(dirname)/.." cmd="python3 -m fridgebot.navigation.waypoint_mission"
+              name="waypoint_mission" output="screen" on_exit="shutdown"/>
+  <include file="$(find-pkg-share nav2_bringup)/launch/bringup_launch.py">
+    <arg name="params_file" value="$(var params_file)"/>
+    <arg name="use_localization" value="False"/>
+    <arg name="use_sim_time" value="False"/>
+  </include>
+</launch>
