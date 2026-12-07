@@ -7,10 +7,8 @@ import yaml
 def main():
     defaults, output = map(Path, sys.argv[1:])
     params = yaml.safe_load(defaults.read_text())
-    joystick_file = Path(__file__).resolve().parents[2] / 'config/week8_joystick.yaml'
-    joystick = yaml.safe_load(joystick_file.read_text())['/joystick_teleop']['ros__parameters']
-    forward = abs(joystick['linear_scale'])
-    turn = abs(joystick['angular_scale'])
+    forward = 0.25
+    turn = 0.8
 
     # Use the lab robot radius for planning and collision checks
     for name in ('global_costmap', 'local_costmap'):
@@ -40,9 +38,11 @@ def main():
 
     # Keep the controller within the robot speed and processing limits
     controller = params['controller_server']['ros__parameters']
-    controller['controller_frequency'] = 20.0
+    controller['controller_frequency'] = 10.0
+    controller['general_goal_checker'].update(xy_goal_tolerance=0.2, yaw_goal_tolerance=0.5)
+    # Match each model step to one controller period
     controller['FollowPath'].update(vx_max=forward, vx_min=-forward, wz_max=turn,
-                                    batch_size=1000, visualize=False)
+                                    model_dt=0.1, time_steps=28, batch_size=500, visualize=False)
     controller['progress_checker']['required_movement_radius'] = 0.01
     output.write_text(yaml.safe_dump(params, sort_keys=False))
 

@@ -1,6 +1,8 @@
 <launch>
   <let name="project_dir" value="$(dirname)/.."/>
   <arg name="port" default="/dev/ttyACM0"/>
+  <arg name="start_odometry" default="true"/>
+  <arg name="voxel_size" default="0.10"/>
   <!-- These values describe the lab mount in metres and radians -->
   <arg name="x" default="0"/>
   <arg name="y" default="0"/>
@@ -19,6 +21,7 @@
   <include file="$(find-pkg-share velodyne)/launch/velodyne-all-nodes-VLP16-launch.py"/>
 
   <!-- Use the 3D cloud for odometry and leave the 2D scan for SLAM -->
-  <executable cmd="bash $(var project_dir)/scripts/vlp16.sh odom --max-translation 0.8 --match-distance 0.3 --voxel-size 0.10"
-              name="lidar_odometry" output="screen" on_exit="shutdown"/>
+  <include if="$(var start_odometry)" file="$(dirname)/lidar_odometry.launch.xml">
+    <arg name="voxel_size" value="$(var voxel_size)"/>
+  </include>
 </launch>

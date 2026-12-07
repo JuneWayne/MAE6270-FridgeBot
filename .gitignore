@@ -2,3 +2,6 @@
 __pycache__/
 *.pyc
 *.pyo
+
+# Windows download metadata can appear as a separate file on Linux
+*:Zone.Identifier

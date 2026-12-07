@@ -2,7 +2,7 @@
 
 Use Ubuntu with ROS 2 Jazzy on both computers. [ROS 2 installation](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
 
-1. Put the same project files on both computers. For a new copy, use `git clone https://github.com/JuneWayne/MAE6270-FridgeBot.git`.
+1. Use the `refactored-main` branch on both computers. For a new copy, run `git clone --branch refactored-main https://github.com/JuneWayne/MAE6270-FridgeBot.git`.
 2. Connect both computers to the robot Wi-Fi network.
 3. If you use VMware, select a bridged network adapter.
 4. Connect the robot Ethernet port to the Velodyne LiDAR.

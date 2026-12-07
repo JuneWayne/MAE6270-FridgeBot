@@ -84,38 +84,37 @@ class MotorInterfaceTests(unittest.TestCase):
         self.assertAlmostEqual(self.node.wheel_radius, 0.0762)
         self.assertAlmostEqual(motion.wheel_radius, self.node.wheel_radius)
         self.assertAlmostEqual(motion.wheel_separation, self.node.wheel_separation)
-        self.assertAlmostEqual(motion.speed, 0.07979645340118073)
-        self.assertAlmostEqual(1.0 / motion.speed, 12.531885282826407)
-        self.assertEqual(self.node.wheel_rpm_limit, 13.5)
+        self.assertAlmostEqual(motion.speed, 10 * 8.9645 * 1.1 * math.tau * 0.0762 / 60)
+        self.assertEqual(self.node.wheel_rpm_limit, 13.5 * 8.9645 * 1.1)
 
-    def test_straight_forward_and_reverse_use_six_inch_diameter(self):
+    def test_straight_forward_and_reverse_use_minimum_drive(self):
         self.node.receive_command(self.command(0.025, 0.0))
-        self.assertEqual(self.read_line(), b'M 8 7\n')
+        self.assertEqual(self.read_line(), b'M 50 50\n')
         self.node.receive_command(self.command(-0.025, 0.0))
-        self.assertEqual(self.read_line(), b'M -8 -7\n')
+        self.assertEqual(self.read_line(), b'M -50 -50\n')
 
     def test_rotation_uses_opposite_drive_directions(self):
         self.node.receive_command(self.command(0.0, 0.11))
-        self.assertEqual(self.read_line(), b'M -7 7\n')
+        self.assertEqual(self.read_line(), b'M -85 85\n')
         self.node.receive_command(self.command(0.0, -0.11))
-        self.assertEqual(self.read_line(), b'M 7 -7\n')
+        self.assertEqual(self.read_line(), b'M 85 -85\n')
 
-    def test_combined_motion_preserves_ratio_at_thirteen_point_five_rpm_limit(self):
+    def test_combined_motion_keeps_calibrated_drive_above_minimum(self):
         self.node.receive_command(self.command(0.5, 0.22))
-        self.assertEqual(self.read_line(), b'M 29 33\n')
+        self.assertEqual(self.read_line(), b'M 123 187\n')
         self.node.receive_command(self.command(-0.5, -0.22))
-        self.assertEqual(self.read_line(), b'M -29 -33\n')
+        self.assertEqual(self.read_line(), b'M -123 -187\n')
 
-        self.node.receive_command(self.command(0.025, 0.11))
-        self.assertEqual(self.read_line(), b'M 0 14\n')
+        self.node.receive_command(self.command(2.37 * (self.node.wheel_separation / 2.0) * 0.11, 0.11))
+        self.assertEqual(self.read_line(), b'M 0 50\n')
 
     def test_large_request_stays_within_drive_limit(self):
-        self.node.receive_command(self.command(1.0, 0.0))
-        self.assertEqual(self.read_line(), b'M 33 31\n')
+        self.node.receive_command(self.command(4.0, 0.0))
+        self.assertEqual(self.read_line(), b'M 340 315\n')
 
     def test_zero_request_is_forwarded_immediately(self):
         self.node.receive_command(self.command(0.025, 0.0))
-        self.assertEqual(self.read_line(), b'M 8 7\n')
+        self.assertEqual(self.read_line(), b'M 50 50\n')
         self.node.receive_command(Twist())
         self.assertEqual(self.read_line(), b'M 0 0\n')
 
@@ -127,14 +126,14 @@ class MotorInterfaceTests(unittest.TestCase):
         for linear, angular in requests:
             with self.subTest(linear=linear, angular=angular):
                 self.node.receive_command(self.command(0.025, 0.0))
-                self.assertEqual(self.read_line(), b'M 8 7\n')
+                self.assertEqual(self.read_line(), b'M 50 50\n')
                 self.node.receive_command(self.command(linear, angular))
                 self.assertEqual(self.read_line(), b'M 0 0\n')
                 self.assertIsNone(self.node.last_command)
 
     def test_timeout_removes_previous_drive(self):
         self.node.receive_command(self.command(0.025, 0.0))
-        self.assertEqual(self.read_line(), b'M 8 7\n')
+        self.assertEqual(self.read_line(), b'M 50 50\n')
         self.node.last_command -= MotorSettings.COMMAND_TIMEOUT_SECONDS + 0.01
         self.node.update()
         self.assertEqual(self.read_line(), b'M 0 0\n')
@@ -147,7 +146,7 @@ class MotorInterfaceTests(unittest.TestCase):
 
     def test_close_sends_zero_and_can_be_repeated(self):
         self.node.receive_command(self.command(0.025, 0.0))
-        self.assertEqual(self.read_line(), b'M 8 7\n')
+        self.assertEqual(self.read_line(), b'M 50 50\n')
         self.node.close()
         self.assertEqual(self.read_line(), b'M 0 0\n')
         self.assertIsNone(self.node.connection)
@@ -187,7 +186,7 @@ class MotorInterfaceTests(unittest.TestCase):
             while True:
                 self.assertLess(time.monotonic(), deadline, 'No serial movement command')
                 executor.spin_once(timeout_sec=0.02)
-                if self.read_line(timeout=0.001) == b'M 8 7\n':
+                if self.read_line(timeout=0.001) == b'M 50 50\n':
                     break
             received_at = self.node.last_command
             deadline = received_at + 1.5
@@ -214,18 +213,18 @@ class MotorInterfaceTests(unittest.TestCase):
             executor.add_node(node)
         publisher = probe.create_publisher(Joy, '/joy', 1)
         try:
-            self.assertEqual(joystick.linear_axis, 0)
-            self.assertEqual(joystick.angular_axis, 1)
-            self.assertAlmostEqual(joystick.linear_scale, 0.07979645340118073)
+            self.assertEqual(joystick.linear_axis, 1)
+            self.assertEqual(joystick.angular_axis, 0)
+            self.assertAlmostEqual(joystick.linear_scale, 0.88)
             deadline = time.monotonic() + 4
             while publisher.get_subscription_count() < 1 or joystick.publisher.get_subscription_count() < 1:
                 self.assertLess(time.monotonic(), deadline, 'Joystick discovery timed out')
                 executor.spin_once(timeout_sec=0.01)
 
             for axes, expected in (
-                ([1.0, 0.0], b'M 24 23\n'),
-                ([-1.0, 0.0], b'M -24 -23\n'),
-                ([0.0, 1.0], b'M -24 23\n'),
+                ([0.0, 1.0], b'M 282 261\n'),
+                ([0.0, -1.0], b'M -282 -261\n'),
+                ([1.0, 0.0], b'M -316 330\n'),
                 ([0.0, 0.0], b'M 0 0\n'),
             ):
                 message = Joy(axes=axes)

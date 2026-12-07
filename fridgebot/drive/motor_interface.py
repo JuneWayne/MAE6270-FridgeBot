@@ -84,10 +84,16 @@ class MotorInterface(Node):
         # Convert requested RPM into an estimated drive value without encoder feedback
         max_command = MotorSettings.MAX_COMMAND
 
-        self.targets = (
-            round(left_rpm / self.estimated_full_drive_rpm * max_command),
-            round(right_rpm / self.estimated_full_drive_rpm * max_command),
-        )
+        # Apply the measured minimum to each moving wheel and keep a stopped wheel at zero
+        minimum_drive = 85 if v == 0.0 else 50
+
+        def wheel_drive(rpm):
+            if rpm == 0.0:
+                return 0
+            magnitude = max(minimum_drive, round(abs(rpm) / self.estimated_full_drive_rpm * max_command))
+            return magnitude if rpm > 0.0 else -magnitude
+
+        self.targets = (wheel_drive(left_rpm), wheel_drive(right_rpm))
 
         # Record fresh input only after the complete command has been calculated
         self.last_command = time.monotonic()
