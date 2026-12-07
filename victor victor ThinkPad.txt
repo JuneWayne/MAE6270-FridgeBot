@@ -1,0 +1,10 @@
+victor@victor-ThinkPad-X280:~/MAE6270-FridgeBot$ ros2 launch ./launch/robot_interfaces.launch.xml
+
+
+victor@victor-ThinkPad-X280:~/MAE6270-FridgeBot$ bash scripts/start_navigation.sh 2>&1 | tee ~/nav_log.txt
+
+
+
+victor@victor-ThinkPad-X280:~/MAE6270-FridgeBot$ ros2 launch slam_toolbox online_async_launch.py slam_params_file:="$PWD/config/slam.yaml" use_sim_time:=false
+
+
