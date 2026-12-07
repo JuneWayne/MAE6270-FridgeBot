@@ -139,63 +139,12 @@ The team reached W6. During some legs, odometry stopped for up to 30 seconds. Th
 
 ## Test transform delay
 
-Use this test between navigation runs. Each trial starts SLAM Toolbox with a new map. Keep the robot stationary.
+Use the standalone grid search between navigation runs. Stop the robot interfaces, Nav2, and SLAM before the test. Keep the robot stationary.
 
-1. Finish the current run. Save the map first if you need it.
-2. Stop Nav2 in robot terminal 2.
-3. Stop SLAM Toolbox in robot terminal 3.
-4. Select one of the tests below.
-
-**Test the ICP voxel size and SLAM wait time**
-
-1. Stop the robot interface launch in terminal 1.
-2. Start the interfaces with the command below. Include your measured LiDAR mount arguments if necessary.
-
-   ```bash
-   ros2 launch ./launch/robot_interfaces.launch.xml start_odometry:=false
-   ```
-
-3. In another robot terminal, run the test.
-
-   ```bash
-   bash scripts/sweep_tf_delay.sh --grid-search
-   ```
-
-The grid has 100 trials. Each voxel size is tested with each wait time. All trials use the original scan stream and the project TF publication period.
-
-| Parameter | Range | Step | Reason for the range |
-|---|---|---|---|
-| ICP voxel size | 0.05 to 0.50 m | 0.05 m | Includes the project setting of 0.10 m. Tests finer and coarser point clouds. |
-| SLAM transform wait time | 0.10 to 1.00 s | 0.10 s | Includes the measured odometry delay of about 0.13 s and its peak of 0.54 s within the test range. |
-
-Allow at least 67 minutes for the full grid with the default trial times. Add `--list` to preview the combinations. To test a smaller area around a promising result, set new bounds. The following command also tests ten values on each axis, including both endpoints.
-
-```bash
-bash scripts/sweep_tf_delay.sh --grid-search --voxel-range 0.05 0.20 --timeout-range 0.10 0.55
-```
-
-The script starts one ICP process per trial. A larger voxel can reduce the number of points that ICP must process. The SLAM wait time also changes the timestamp that SLAM publishes. To compare only voxel sizes, use `--voxel-sizes` with a list of values. After the test, stop terminal 1. Use the normal robot interface command for navigation. To try a measured voxel size, add its argument, for example `voxel_size:=0.15`.
-
-**Test the SLAM scan rate with the current odometry**
-
-Keep the normal robot interface launch running. Run `bash scripts/sweep_tf_delay.sh`. This tests the original scan stream and input limits of 5 Hz and 3 Hz. It tests TF publication periods of 0.02 s and 0.05 s. The relay preserves the LiDAR timestamps.
-
-**Read the results**
-
-Each trial has 10 seconds for startup and 30 seconds for measurement. The grid runs exactly the selected combinations. The other test modes start with a project baseline. For example, use this command to select scan rates, publication periods and a 100 ms target.
-
-```bash
-bash scripts/sweep_tf_delay.sh --scan-rates 0 6 4 --publish-periods 0.02 0.04 --target-ms 100
-```
-
-Open `results.csv` in the results directory printed by the script. Each trial also has a settings file and a SLAM log.
-
-- `map_mean_ms` and `odom_mean_ms` give the mean signed age of the latest transform for each link. A negative value means the timestamp is ahead of the robot clock.
-- `tf_abs_p95_ms` gives the 95th percentile of the larger absolute error of the two links at each sample. The script ranks valid trials by this value. Check `tf_abs_max_ms` for the worst sample.
-- `within_target` is true only if both links meet the target at every measured sample. The default target is exactly zero. Physical measurements can have a nonzero minimum.
-- `scan_age_p95_ms` gives the estimated age of the SLAM input scan after correction for the timestamp offset. `input_abs_p95_ms` uses this corrected scan age and the odometry age. Compare this value when you change the wait time.
-
-Use the results to select a setting for a navigation test. A stationary trial measures timing only. Check odometry tracking during turns on the next navigation run. For a reduced scan rate, supply the same rate-limited input when you test navigation. The trial relay stops when the script exits.
+1. In robot terminal 1, run `bash scripts/fridgebot-grid.sh interfaces`.
+2. In robot terminal 2, run `bash scripts/fridgebot-grid.sh`. To continue a saved run, use `bash scripts/fridgebot-grid.sh resume`.
+3. Read `results.csv` in the directory printed by the script. [Trial settings and results](../../PROJECT_MEMORY.md#transform-timing-tests)
+4. Stop the test interfaces before you start normal navigation.
 
 ## Comparison with the Nav2 tutorial
 
