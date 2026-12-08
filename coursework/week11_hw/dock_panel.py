@@ -1,530 +1,202 @@
-
-"""Approach and dock with the hanging panel using camera alignment and odometry."""
+#!/usr/bin/env python3
+"""Straight approach to a previously identified, stationary, centered panel."""
 import argparse
 import math
 import time
 from collections import deque
-
-import numpy as np
-
-
-STOP_DEPTH = 0.60       # Switch to odometry at 0.60 m from panel
-FRESH_SECONDS = 0.40
-CAMERA = "/camera/camera"
-
-ALIGN_TOLERANCE = 0.025  # Fraction of image width
-ALIGN_TIMEOUT = 15.0
-ALIGN_MAX_SPEED = 0.10   # rad/s
-ALIGN_MIN_SPEED = 0.06   # rad/s
+from statistics import median
 
 
-def align_panel(pub, center_x, fx, image_width, Twist):
-    """Rotate in place until the panel is horizontally centered."""
-    image_center = image_width / 2.0
-    error = center_x - image_center
-
-    if abs(error) <= image_width * ALIGN_TOLERANCE:
-        pub.publish(Twist())
-        return True
-
-    angle_error = math.atan2(error, fx)
-
-    # Target right of center -> rotate clockwise (negative angular.z).
-    angular_speed = -1.2 * angle_error
-    angular_speed = max(
-        -ALIGN_MAX_SPEED,
-        min(ALIGN_MAX_SPEED, angular_speed)
-    )
-
-    if abs(angular_speed) < ALIGN_MIN_SPEED:
-        angular_speed = math.copysign(ALIGN_MIN_SPEED, angular_speed)
-
-    command = Twist()
-    command.angular.z = angular_speed
-    pub.publish(command)
-
-    return False
+TARGET_GAP = 0.10
+HANDOFF_DEPTH = 0.60
+SPEED = 0.035
+TRAVEL_TOLERANCE = 0.08  # metres of difference between camera and odometry travel
 
 
-def final_approach(node, pub, samples, distance, twist, spin):
-    """Measure final forward travel using odometry."""
-    pub.publish(twist())
-
-    def pose():
-        if not samples:
-            raise ValueError("No /odom at handoff; staying stopped")
-
-        msg = samples[-1]
-        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-        age = node.get_clock().now().nanoseconds * 1e-9 - stamp
-
-        if not -0.05 <= age <= 0.30:
-            raise ValueError("Final leg stopped: stale /odom")
-
-        p = msg.pose.pose.position
-        q = msg.pose.pose.orientation
-
-        norm = math.hypot(q.x, q.y, q.z, q.w)
-
-        if not (
-            0.99 <= norm <= 1.01
-            and math.isfinite(p.x)
-            and math.isfinite(p.y)
-        ):
-            raise ValueError("Final leg stopped: invalid odometry pose")
-
-        yaw = math.atan2(
-            2 * (q.w*q.z + q.x*q.y),
-            1 - 2 * (q.y*q.y + q.z*q.z)
-        )
-
-        return stamp, p.x, p.y, yaw, (
-            msg.header.frame_id,
-            msg.child_frame_id
-        )
-
-    stamp, x0, y0, yaw0, frames = pose()
-
-    last_x, last_y = x0, y0
-    begin = time.monotonic()
-    last_motion = begin
-    progress_time = begin
-    progress_mark = 0.0
-    moving = False
-
-    print(
-        f"Camera stop. Measuring up to {distance:.3f} m forward with /odom.",
-        flush=True
-    )
-
-    while node.context.ok():
-        spin(node, timeout_sec=0.025)
-
-        now = time.monotonic()
-        current, x, y, yaw, current_frames = pose()
-
-        if current_frames != frames or current < stamp:
-            raise ValueError(
-                "Final leg stopped: odometry frame or clock changed"
-            )
-
-        step = math.hypot(x-last_x, y-last_y)
-
-        if step > 0.012 + 0.25*(current-stamp):
-            raise ValueError("Final leg stopped: odometry jumped")
-
-        if step > 0.002:
-            last_motion = now
-
-        last_x, last_y, stamp = x, y, current
-
-        dx, dy = x-x0, y-y0
-
-        forward = dx*math.cos(yaw0) + dy*math.sin(yaw0)
-        lateral = dy*math.cos(yaw0) - dx*math.sin(yaw0)
-
-        turn = math.atan2(
-            math.sin(yaw-yaw0),
-            math.cos(yaw-yaw0)
-        )
-
-        if (
-            abs(lateral) > 0.025
-            or abs(turn) > math.radians(4)
-            or forward < -0.01
-        ):
-            raise ValueError(
-                "Final leg stopped: robot left its approach line"
-            )
-
-        if forward >= distance:
-            pub.publish(twist())
-            print(
-                f"Final stop commanded at {forward:.3f} m measured travel.",
-                flush=True
-            )
-            return
-
-        if (
-            node.count_publishers("/cmd_vel") != 1
-            or pub.get_subscription_count() == 0
-        ):
-            raise ValueError(
-                "Final leg stopped: velocity connections changed"
-            )
-
-        if now-begin > 5 + distance/0.01:
-            raise ValueError("Final approach timed out")
-
-        if not moving and now-last_motion < 0.5:
-            pub.publish(twist())
-            continue
-
-        if not moving or forward-progress_mark > 0.004:
-            progress_time = now
-            progress_mark = forward
-
-        if now-progress_time > 0.6:
-            raise ValueError("Final leg stopped: no measured progress")
-
-        moving = True
-
-        command = twist()
-        command.linear.x = 0.025
-        pub.publish(command)
+def projected_motion(start, pose):
+    x, y, yaw = start
+    dx, dy = pose[0] - x, pose[1] - y
+    turn = math.atan2(math.sin(pose[2] - yaw), math.cos(pose[2] - yaw))
+    return (dx * math.cos(yaw) + dy * math.sin(yaw),
+            dy * math.cos(yaw) - dx * math.sin(yaw), turn)
 
 
-def edges(line, center):
-    left = np.flatnonzero(~line[:center])
-    right = np.flatnonzero(~line[center:])
-
-    if not line[center] or not left.size or not right.size:
-        raise ValueError("Panel edge missing; check aim and visibility")
-
-    return int(left[-1]+1), int(center+right[0])
+def plan(depth, offset, stop_lead):
+    # The camera is behind the front bumper when offset is positive
+    travel = depth - offset - TARGET_GAP - stop_lead
+    final = max(0.0, HANDOFF_DEPTH - offset - TARGET_GAP - stop_lead)
+    return travel, final
 
 
-def panel(depth, fx, fy):
-    """Detect the panel and return its depth, size, and horizontal center."""
-    h, w = depth.shape
-    y, x = h//2, w//2
-
-    patch = depth[y-4:y+5, x-4:x+5]
-    samples = patch[np.isfinite(patch) & (patch > 0)]
-
-    if samples.size < 40:
-        raise ValueError("Insufficient valid depth at image center")
-
-    z = float(np.median(samples))
-    near = np.abs(depth-z) < 0.05
-
-    x0, x1 = edges(
-        near[y-3:y+4].sum(axis=0) >= 4,
-        x
-    )
-
-    y0, y1 = edges(
-        near[:, x-3:x+4].sum(axis=1) >= 4,
-        y
-    )
-
-    width = (x1-x0)*z/fx
-    height = (y1-y0)*z/fy
-
-    if abs(width-0.420) > 0.06 or abs(height-0.32385) > 0.05:
-        raise ValueError(
-            f"Unexpected face size {width:.2f} x {height:.2f} m"
-        )
-
-    if near[y0:y1, x0:x1].mean() < 0.75:
-        raise ValueError("Panel interior has inconsistent depth")
-
-    center_x = (x0+x1)/2.0
-
-    return z, width, height, center_x
+def checked_panel_depth(initial_depth, ranges, odom_travel):
+    depth = median(z for _, z in ranges)
+    camera_travel = initial_depth - depth
+    if abs(camera_travel - odom_travel) > TRAVEL_TOLERANCE + 1e-9:
+        raise ValueError(f"Camera travel {camera_travel:.3f} m and odometry travel "
+                         f"{odom_travel:.3f} m disagree by more than {TRAVEL_TOLERANCE:.2f} m")
+    return depth
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--drive", action="store_true")
-    mode.add_argument(
-        "--preview",
-        action="store_true",
-        help="stationary check (default)"
-    )
-
-    parser.add_argument(
-        "--final-travel",
-        type=float,
-        default=0.30,
-        metavar="METRES",
-        help="additional odometry-measured travel after camera stop"
-    )
-
+    parser.add_argument("--cal-depth", required=True, type=float,
+                        help="camera depth at a stationary calibration position, metres")
+    parser.add_argument("--cal-gap", required=True, type=float,
+                        help="front bumper to panel at that same position, metres")
+    parser.add_argument("--stop-lead", type=float, default=0.0,
+                        help="measured travel after zero command, metres")
+    parser.add_argument("--drive", action="store_true", help="enable motor commands")
+    parser.add_argument("--panel-depth", type=float,
+                        help="starting depth supplied by the panel measurement, metres")
     args = parser.parse_args()
+    if args.panel_depth is not None and (not math.isfinite(args.panel_depth) or args.panel_depth <= 0):
+        parser.error("Panel depth must be positive and finite")
+    if not all(math.isfinite(v) for v in (args.cal_depth, args.cal_gap, args.stop_lead)):
+        parser.error("Measurements must be finite")
+    if min(args.cal_gap, args.cal_depth) <= 0 or args.stop_lead < 0:
+        parser.error("Distances must be positive and stop lead nonnegative")
+    offset = args.cal_depth - args.cal_gap
 
-    if not 0 <= args.final_travel <= 0.635:
-        parser.error(
-            "--final-travel must be between 0 and 0.635 metres"
-        )
-
+    import numpy as np
     import rclpy
     from cv_bridge import CvBridge
     from geometry_msgs.msg import Twist
+    from nav_msgs.msg import Odometry
     from rclpy.qos import qos_profile_sensor_data
-    from sensor_msgs.msg import CameraInfo, Image
+    from sensor_msgs.msg import Image
 
     rclpy.init()
-    node = rclpy.create_node("camera_panel_approach")
-
+    node = rclpy.create_node("panel_straight_approach")
     bridge = CvBridge()
+    odom = None
+    odom_frame = None
+    odom_fault = None
+    ranges = deque(maxlen=5)
+    last_stamp = {}
+    pub = node.create_publisher(Twist, "/cmd_vel", 1) if args.drive else None
+    moving = False
 
-    pub = (
-        node.create_publisher(Twist, "/cmd_vel", 1)
-        if args.drive else None
-    )
+    def fresh(msg, key):
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        age = node.get_clock().now().nanoseconds * 1e-9 - stamp
+        if not -0.05 <= age <= 0.30 or stamp <= last_stamp.get(key, 0):
+            return False
+        last_stamp[key] = stamp
+        return True
 
-    info = None
-    frame = None
-    odometry = deque(maxlen=1)
+    def on_odom(msg):
+        nonlocal odom, odom_frame, odom_fault
+        if not fresh(msg, "odom"):
+            return
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        yaw = math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z))
+        frame = (msg.header.frame_id, msg.child_frame_id)
+        if odom_frame is not None and frame != odom_frame:
+            odom_fault = "Odometry frame changed"
+        if not all(math.isfinite(v) for v in (p.x, p.y, yaw)):
+            odom_fault = "Invalid odometry"
+        now = time.monotonic()
+        if odom and math.hypot(p.x-odom[1][0], p.y-odom[1][1]) > 0.02 + 0.30*(now-odom[0]):
+            odom_fault = "Odometry jumped"
+        odom_frame = frame
+        odom = now, (p.x, p.y, yaw)
 
-    if args.final_travel and args.drive:
-        from nav_msgs.msg import Odometry
+    def on_depth(msg):
+        if not fresh(msg, "depth"):
+            return
+        if msg.encoding not in ("16UC1", "32FC1"):
+            ranges.clear()
+            return
+        data = bridge.imgmsg_to_cv2(msg)
+        y, x = msg.height//2, msg.width//2
+        patch = data[y-4:y+5, x-4:x+5]
+        valid = patch[np.isfinite(patch) & (patch > 0)]
+        if valid.size < 40:
+            ranges.clear()
+            return
+        z = float(np.median(valid)) * (0.001 if msg.encoding == "16UC1" else 1)
+        ranges.append((time.monotonic(), z))
 
-        def receive_odometry(msg):
-            odometry.append(msg)
+    def command(speed):
+        msg = Twist()
+        msg.linear.x = speed
+        pub.publish(msg)
 
-        node.create_subscription(
-            Odometry,
-            "/odom",
-            receive_odometry,
-            qos_profile_sensor_data
-        )
-
-    def calibration(msg):
-        nonlocal info
-        info = msg
-
-    def receive(msg):
-        nonlocal frame
-        frame = msg
-
-    node.create_subscription(
-        CameraInfo,
-        CAMERA+"/color/camera_info",
-        calibration,
-        qos_profile_sensor_data
-    )
-
-    node.create_subscription(
-        Image,
-        CAMERA+"/aligned_depth_to_color/image_raw",
-        receive,
-        qos_profile_sensor_data
-    )
-
-    started = False
-    motion_commanded = False
-    aligned = not args.drive
-    aligned_count = 0
-    align_begin = None
-
-    history = deque(maxlen=3)
-
-    begin = last_frame = time.monotonic()
-    last_stamp = 0
-    previous = None
-
-    waiting = "Waiting for color camera_info"
-
+    node.create_subscription(Odometry, "/odom", on_odom, qos_profile_sensor_data)
+    node.create_subscription(Image, "/camera/camera/aligned_depth_to_color/image_raw",
+                             on_depth, qos_profile_sensor_data)
+    start = None
+    using_depth = True
+    deadline = time.monotonic() + 12
+    last_command_time = 0
     try:
         while rclpy.ok():
-            rclpy.spin_once(node, timeout_sec=0.03)
+            rclpy.spin_once(node, timeout_sec=0.025)
             now = time.monotonic()
-
-            if motion_commanded and now-last_frame > FRESH_SECONDS:
-                raise ValueError(
-                    "Depth stream stopped or timestamps became stale"
-                )
-
-            if not motion_commanded and now-begin > 12:
-                raise ValueError(waiting)
-
-            if info is None:
-                continue
-
-            if frame is None:
-                if last_stamp == 0:
-                    waiting = "Waiting for a fresh aligned depth image"
-                continue
-
-            msg, frame = frame, None
-
-            stamp = (
-                msg.header.stamp.sec*10**9
-                + msg.header.stamp.nanosec
-            )
-
-            age = (
-                node.get_clock().now().nanoseconds-stamp
-            )*1e-9
-
-            if stamp <= last_stamp or not -0.05 <= age <= FRESH_SECONDS:
-                waiting = "Depth timestamps are stale or out of order"
-                continue
-
-            last_stamp = stamp
-
-            if (
-                (msg.width, msg.height) != (info.width, info.height)
-                or msg.header.frame_id != info.header.frame_id
-                or not all(
-                    np.isfinite(f) and f > 0
-                    for f in (info.k[0], info.k[4])
-                )
-            ):
-                raise ValueError(
-                    "Aligned depth and color calibration do not match"
-                )
-
-            if msg.encoding not in ("16UC1", "32FC1"):
-                raise ValueError("Unsupported depth encoding "+msg.encoding)
-
-            depth = bridge.imgmsg_to_cv2(msg).astype(np.float32)
-
-            if msg.encoding == "16UC1":
-                depth *= 0.001
-
-            try:
-                z, width, height, center_x = panel(
-                    depth,
-                    info.k[0],
-                    info.k[4]
-                )
-            except ValueError as error:
-                if motion_commanded:
-                    raise
-
-                waiting = str(error)
-                history.clear()
-                continue
-
-            last_frame = now
-
-            # Initial horizontal alignment.
-            if args.drive and not aligned:
-                if align_begin is None:
-                    align_begin = now
-
-                if now-align_begin > ALIGN_TIMEOUT:
-                    raise ValueError(
-                        "Panel alignment timed out; check initial aim"
-                    )
-
-                if (
-                    node.count_publishers("/cmd_vel") != 1
-                    or pub.get_subscription_count() == 0
-                ):
-                    raise ValueError(
-                        "Need a motor subscriber and exclusive /cmd_vel control"
-                    )
-
-                centered = align_panel(
-                    pub,
-                    center_x,
-                    info.k[0],
-                    msg.width,
-                    Twist
-                )
-
-                motion_commanded = True
-
-                if centered:
-                    aligned_count += 1
-                else:
-                    aligned_count = 0
-
-                if aligned_count >= 5:
-                    pub.publish(Twist())
-                    aligned = True
-                    print(
-                        "Panel centered. Starting forward approach.",
-                        flush=True
-                    )
-
-                continue
-
-            if not started:
-                history.append(z)
-
-                waiting = "Waiting for three consistent panel measurements"
-
-                if len(history) < 3 or max(history)-min(history) > 0.03:
+            if odom_fault:
+                raise ValueError(odom_fault)
+            odom_ok = odom is not None and now-odom[0] < 0.30
+            depth_ok = len(ranges) == 5 and now-ranges[0][0] < 0.50 and now-ranges[-1][0] < 0.20
+            if start is None:
+                if now > deadline:
+                    raise ValueError("No stable center depth or fresh /odom; check topics and timestamps")
+                if not odom_ok or not depth_ok or max(z for _, z in ranges)-min(z for _, z in ranges) > 0.025:
                     continue
-
-                print(
-                    f"Panel {width:.2f} x {height:.2f} m at {z:.3f} m; "
-                    f"target camera depth {STOP_DEPTH:.2f} m",
-                    flush=True
-                )
-
-                if not args.drive:
-                    print(
-                        f"Requested final travel: {args.final_travel:.3f} m"
-                    )
-                    return
-
-                progress_time = now
-                progress_depth = z
-
-            if previous is not None and abs(z-previous) > 0.08:
-                raise ValueError("Panel depth jumped; verify target")
-
-            if z <= STOP_DEPTH:
-                print(
-                    f"Stop threshold reached at camera depth {z:.3f} m",
-                    flush=True
-                )
-
-                if started and args.final_travel:
-                    remaining = max(
-                        0.0,
-                        args.final_travel - (STOP_DEPTH-z)
-                    )
-
-                    final_approach(
-                        node,
-                        pub,
-                        odometry,
-                        remaining,
-                        Twist,
-                        rclpy.spin_once
-                    )
-
-                elif args.final_travel:
-                    print(
-                        "Already inside the camera stop at startup; "
-                        "final leg skipped."
-                    )
-
-                return
-
-            if (
-                node.count_publishers("/cmd_vel") != 1
-                or pub.get_subscription_count() == 0
-            ):
-                raise ValueError(
-                    "Need a motor subscriber and exclusive control of /cmd_vel"
-                )
-
-            if z < progress_depth-0.015:
-                progress_time = now
-                progress_depth = z
-
-            if now-progress_time > 2.5 or now-begin > 120:
-                raise ValueError(
-                    "Panel is not getting closer or approach timed out"
-                )
-
-            command = Twist()
-            command.linear.x = 0.035
-
-            previous = z
-            started = True
-            motion_commanded = True
-
-            pub.publish(command)
-
+                initial = median(z for _, z in ranges)
+                if args.panel_depth is not None:
+                    if abs(initial - args.panel_depth) > 0.04:
+                        raise ValueError("Panel depth changed before docking. Re-aim and retry.")
+                    initial = args.panel_depth
+                if initial <= HANDOFF_DEPTH:
+                    raise ValueError("Start farther back than 0.60 m camera depth")
+                limit, final = plan(initial, offset, args.stop_lead)
+                print(f"Depth {initial:.3f} m; estimated bumper gap {initial-offset:.3f} m; "
+                      f"planned travel {limit:.3f} m; final leg {final:.3f} m", flush=True)
+                if limit <= 0 or not args.drive:
+                    break
+                if node.count_publishers("/cmd_vel") != 1 or pub.get_subscription_count() == 0:
+                    raise ValueError("Need motor subscriber and exclusive control of /cmd_vel")
+                start = odom[1]
+                deadline = now + 2.0 * limit/SPEED + 3
+                progress_time, progress_mark = now, 0.0
+            if not odom_ok or now > deadline:
+                raise ValueError("Odometry stale or approach timed out")
+            if node.count_publishers("/cmd_vel") != 1 or pub.get_subscription_count() == 0:
+                raise ValueError("Velocity command connections changed")
+            traveled, lateral, turn = projected_motion(start, odom[1])
+            if abs(lateral) > 0.025 or abs(turn) > math.radians(4) or traveled < -0.01:
+                raise ValueError("Robot left the straight approach line")
+            if using_depth:
+                if not depth_ok:
+                    raise ValueError("Lost depth before handoff")
+                z = ranges[-1][1]
+                if abs(initial-z-traveled) > 0.04:
+                    raise ValueError("Camera and odometry disagree")
+                z = checked_panel_depth(initial, ranges, traveled)
+                remaining = z - offset - TARGET_GAP - args.stop_lead
+                if remaining <= 0:
+                    break
+                if z <= HANDOFF_DEPTH:
+                    using_depth = False
+                    limit = min(limit, traveled + remaining)
+                    print(f"Odometry handoff; remaining {limit-traveled:.3f} m", flush=True)
+            if traveled >= limit:
+                break
+            if traveled > progress_mark + 0.004:
+                progress_time, progress_mark = now, traveled
+            if now-progress_time > 0.6:
+                raise ValueError("No measured forward progress")
+            if now-last_command_time >= 0.05:
+                moving = True
+                command(SPEED)
+                last_command_time = now
     finally:
-        if motion_commanded and rclpy.ok():
+        if moving and rclpy.ok():
             for _ in range(3):
-                pub.publish(Twist())
-                time.sleep(0.025)
-
+                command(0.0)
+                time.sleep(0.03)
+            print("Zero velocity sent. Measure actual bumper clearance.", flush=True)
         node.destroy_node()
-
         if rclpy.ok():
             rclpy.shutdown()
 
@@ -534,4 +206,3 @@ if __name__ == "__main__":
         main()
     except (ValueError, KeyboardInterrupt) as error:
         raise SystemExit(f"Stopped: {error}")
-
