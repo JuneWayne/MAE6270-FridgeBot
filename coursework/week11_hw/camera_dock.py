@@ -1,5 +1,6 @@
 """Approach the hanging panel from a roughly square, centered waypoint."""
 import argparse
+import math
 import time
 from collections import deque
 
@@ -9,6 +10,69 @@ import numpy as np
 STOP_DEPTH = 0.65  # metres from camera; lab depth dropped out around 0.53 m
 FRESH_SECONDS = 0.40
 CAMERA = "/camera/camera"
+
+
+def final_approach(node, pub, samples, distance, twist, spin):
+    """Count travel from the handoff, including motion while braking."""
+    pub.publish(twist())
+    def pose():
+        if not samples:
+            raise ValueError("No /odom at handoff; staying stopped")
+        msg = samples[-1]
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        age = node.get_clock().now().nanoseconds * 1e-9 - stamp
+        if not -0.05 <= age <= 0.30:
+            raise ValueError("Final leg stopped: stale /odom")
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        norm = math.hypot(q.x, q.y, q.z, q.w)
+        if not (0.99 <= norm <= 1.01 and math.isfinite(p.x) and math.isfinite(p.y)):
+            raise ValueError("Final leg stopped: invalid odometry pose")
+        yaw = math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z))
+        return stamp, p.x, p.y, yaw, (msg.header.frame_id, msg.child_frame_id)
+
+    stamp, x0, y0, yaw0, frames = pose()
+    last_x, last_y = x0, y0
+    begin = progress_time = last_motion = time.monotonic()
+    progress_mark = 0.0
+    moving = False
+    print(f"Camera stop. Measuring up to {distance:.3f} m forward with /odom.", flush=True)
+    while node.context.ok():
+        spin(node, timeout_sec=0.025)
+        now = time.monotonic()
+        current, x, y, yaw, current_frames = pose()
+        if current_frames != frames or current < stamp:
+            raise ValueError("Final leg stopped: odometry frame or clock changed")
+        step = math.hypot(x-last_x, y-last_y)
+        if step > 0.012 + 0.25*(current-stamp):
+            raise ValueError("Final leg stopped: odometry jumped")
+        if step > 0.002:
+            last_motion = now
+        last_x, last_y, stamp = x, y, current
+        dx, dy = x-x0, y-y0
+        forward = dx*math.cos(yaw0) + dy*math.sin(yaw0)
+        lateral = dy*math.cos(yaw0) - dx*math.sin(yaw0)
+        turn = math.atan2(math.sin(yaw-yaw0), math.cos(yaw-yaw0))
+        if abs(lateral) > 0.025 or abs(turn) > math.radians(4) or forward < -0.01:
+            raise ValueError("Final leg stopped: robot left its approach line")
+        if forward >= distance:
+            pub.publish(twist())
+            print(f"Final stop commanded at {forward:.3f} m measured travel.", flush=True)
+            return
+        if node.count_publishers("/cmd_vel") != 1 or pub.get_subscription_count() == 0:
+            raise ValueError("Final leg stopped: velocity connections changed")
+        if now-begin > 5 + distance/0.01:
+            raise ValueError("Final approach timed out")
+        if not moving and now-last_motion < 0.5:
+            pub.publish(twist())
+            continue
+        if not moving or forward-progress_mark > 0.004:
+            progress_time, progress_mark = now, forward
+        if now-progress_time > 0.6:
+            raise ValueError("Final leg stopped: no measured progress")
+        moving = True
+        command = twist()
+        command.linear.x = 0.025
+        pub.publish(command)
 
 
 def edges(line, center):
@@ -45,7 +109,11 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--drive", action="store_true")
     mode.add_argument("--preview", action="store_true", help="stationary check (default)")
+    parser.add_argument("--final-travel", type=float, default=0.0, metavar="METRES",
+                        help="additional odometry-measured travel after the 0.65 m camera stop")
     args = parser.parse_args()
+    if not 0 <= args.final_travel <= 0.635:
+        parser.error("--final-travel must be between 0 and 0.635 metres (25 inches)")
 
     import rclpy
     from cv_bridge import CvBridge
@@ -59,6 +127,10 @@ def main():
     pub = node.create_publisher(Twist, "/cmd_vel", 1) if args.drive else None
     info = None
     frame = None
+    odometry = deque(maxlen=1)
+    if args.final_travel and args.drive:
+        from nav_msgs.msg import Odometry
+        node.create_subscription(Odometry, "/odom", odometry.append, qos_profile_sensor_data)
     def calibration(msg):
         nonlocal info
         info = msg
@@ -123,12 +195,20 @@ def main():
                 print(f"Panel {width:.2f} x {height:.2f} m at {z:.3f} m; "
                       f"target camera depth {STOP_DEPTH:.2f} m", flush=True)
                 if not args.drive:
+                    if args.final_travel:
+                        print(f"Requested final travel: {args.final_travel:.3f} m after camera stop")
                     return
                 progress_time, progress_depth = now, z
             if previous is not None and abs(z-previous) > 0.08:
                 raise ValueError("Panel depth jumped; verify target")
             if z <= STOP_DEPTH:
                 print(f"Stop threshold reached at camera depth {z:.3f} m", flush=True)
+                if started and args.final_travel:
+                    # Subtract any camera-measured overshoot on the threshold frame
+                    remaining = max(0.0, args.final_travel - (STOP_DEPTH-z))
+                    final_approach(node, pub, odometry, remaining, Twist, rclpy.spin_once)
+                elif args.final_travel:
+                    print("Already inside the camera stop at startup; final leg skipped.")
                 return
             if node.count_publishers("/cmd_vel") != 1 or pub.get_subscription_count() == 0:
                 raise ValueError("Need a motor subscriber and exclusive control of /cmd_vel")
