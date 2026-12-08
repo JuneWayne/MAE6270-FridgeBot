@@ -1,9 +1,25 @@
+"""Measure the panel, optionally starting the straight docking approach."""
+import argparse
+import os
+import sys
+from pathlib import Path
+
 import numpy as np
 import rclpy
 from cv_bridge import CvBridge
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.wait_for_message import wait_for_message
 from sensor_msgs.msg import CameraInfo, Image
+
+parser = argparse.ArgumentParser(description=__doc__)
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--drive", action="store_true", help="measure, then drive toward the panel")
+mode.add_argument("--preview", action="store_true", help="measure, then print the docking plan")
+args = parser.parse_args()
+
+# Stationary calibration pair from the team's lab run, both in metres
+CAL_CAMERA_DEPTH = 1.770
+CAL_BUMPER_GAP = 1.79832
 
 rclpy.init()
 node = rclpy.create_node("panel_spot_check")
@@ -47,3 +63,16 @@ def span(line, center):
 width = span(near[y-3:y+4].sum(axis=0) >= 4, x) * z / info.k[0]
 height = span(near[:, x-3:x+4].sum(axis=1) >= 4, y) * z / info.k[4]
 print(f"Center depth: {z:.2f} m | Estimated face: {100*width:.1f} x {100*height:.1f} cm")
+node.destroy_node()
+rclpy.shutdown()
+
+if args.drive or args.preview:
+    if abs(width - 0.420) > 0.060 or abs(height - 0.32385) > 0.050:
+        raise SystemExit("Face dimensions do not match the panel. Check aim and retry.")
+    dock = Path(__file__).resolve().with_name("dock_panel.py")
+    command = [sys.executable, str(dock), "--panel-depth", str(z),
+               "--cal-depth", str(CAL_CAMERA_DEPTH), "--cal-gap", str(CAL_BUMPER_GAP)]
+    if args.drive:
+        command.append("--drive")
+    print(f"Passing measured panel depth {z:.3f} m to dock_panel.py", flush=True)
+    os.execv(sys.executable, command)
