@@ -9,14 +9,28 @@ from collections import deque
 import numpy as np
 
 
-STOP_DEPTH = 0.60       # Switch to odometry at 0.60 m from panel
+# Docking distance
+STOP_DEPTH = 0.30
 FRESH_SECONDS = 0.40
 CAMERA = "/camera/camera"
 
-ALIGN_TOLERANCE = 0.025  # Fraction of image width
+# Initial alignment
+ALIGN_TOLERANCE = 0.025
 ALIGN_TIMEOUT = 15.0
-ALIGN_MAX_SPEED = 0.10   # rad/s
-ALIGN_MIN_SPEED = 0.06   # rad/s
+ALIGN_MAX_SPEED = 0.10
+ALIGN_MIN_SPEED = 0.06
+
+# Panel dimensions and tolerances
+EXPECTED_WIDTH = 0.420
+EXPECTED_HEIGHT = 0.32385
+WIDTH_TOLERANCE = 0.09
+HEIGHT_TOLERANCE = 0.075
+
+# Number of consecutive invalid face-size measurements
+MAX_BAD_SIZE_COUNT = 3
+
+# Depth detection tolerance
+DEPTH_TOLERANCE = 0.06
 
 
 def align_panel(pub, center_x, fx, image_width, Twist):
@@ -30,8 +44,9 @@ def align_panel(pub, center_x, fx, image_width, Twist):
 
     angle_error = math.atan2(error, fx)
 
-    # Target right of center -> rotate clockwise (negative angular.z).
+    # Target right of center -> rotate clockwise.
     angular_speed = -1.2 * angle_error
+
     angular_speed = max(
         -ALIGN_MAX_SPEED,
         min(ALIGN_MAX_SPEED, angular_speed)
@@ -59,11 +74,16 @@ def final_approach(node, pub, samples, distance, twist, spin):
             raise ValueError("No /odom at handoff; staying stopped")
 
         msg = samples[-1]
+
         stamp = (
             msg.header.stamp.sec
             + msg.header.stamp.nanosec * 1e-9
         )
-        age = node.get_clock().now().nanoseconds * 1e-9 - stamp
+
+        age = (
+            node.get_clock().now().nanoseconds * 1e-9
+            - stamp
+        )
 
         if not -0.05 <= age <= 0.30:
             raise ValueError("Final leg stopped: stale /odom")
@@ -204,8 +224,8 @@ def edges(line, center):
     return int(left[-1]+1), int(center+right[0])
 
 
-def panel(depth, fx, fy, check_size=True):
-    """Detect the panel and return its depth, size, and horizontal center."""
+def panel(depth, fx, fy):
+    """Detect the panel and return depth, dimensions, and center."""
     h, w = depth.shape
     y, x = h//2, w//2
 
@@ -218,7 +238,12 @@ def panel(depth, fx, fy, check_size=True):
         )
 
     z = float(np.median(samples))
-    near = np.abs(depth-z) < 0.05
+
+    near = (
+        np.isfinite(depth)
+        & (depth > 0)
+        & (np.abs(depth-z) < DEPTH_TOLERANCE)
+    )
 
     x0, x1 = edges(
         near[y-3:y+4].sum(axis=0) >= 4,
@@ -233,15 +258,6 @@ def panel(depth, fx, fy, check_size=True):
     width = (x1-x0)*z/fx
     height = (y1-y0)*z/fy
 
-    # Only enforce expected dimensions after alignment.
-    if check_size and (
-        abs(width-0.420) > 0.06
-        or abs(height-0.32385) > 0.05
-    ):
-        raise ValueError(
-            f"Unexpected face size {width:.2f} x {height:.2f} m"
-        )
-
     if near[y0:y1, x0:x1].mean() < 0.75:
         raise ValueError(
             "Panel interior has inconsistent depth"
@@ -252,11 +268,21 @@ def panel(depth, fx, fy, check_size=True):
     return z, width, height, center_x
 
 
+def valid_face_size(width, height):
+    """Check whether measured panel dimensions are plausible."""
+    return (
+        abs(width-EXPECTED_WIDTH) <= WIDTH_TOLERANCE
+        and abs(height-EXPECTED_HEIGHT) <= HEIGHT_TOLERANCE
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
 
     mode = parser.add_mutually_exclusive_group()
+
     mode.add_argument("--drive", action="store_true")
+
     mode.add_argument(
         "--preview",
         action="store_true",
@@ -266,7 +292,7 @@ def main():
     parser.add_argument(
         "--final-travel",
         type=float,
-        default=0.30,
+        default=0.0,
         metavar="METRES",
         help="additional odometry-measured travel after camera stop"
     )
@@ -335,9 +361,12 @@ def main():
 
     started = False
     motion_commanded = False
+
     aligned = not args.drive
     aligned_count = 0
     align_begin = None
+
+    bad_size_count = 0
 
     history = deque(maxlen=3)
 
@@ -419,13 +448,10 @@ def main():
                 depth *= 0.001
 
             try:
-                # Before alignment, allow apparent face dimensions
-                # to differ. After alignment, enforce expected size.
                 z, width, height, center_x = panel(
                     depth,
                     info.k[0],
-                    info.k[4],
-                    check_size=aligned
+                    info.k[4]
                 )
 
             except ValueError as error:
@@ -482,6 +508,32 @@ def main():
 
                 continue
 
+            # Reject isolated bad face-size readings.
+            if aligned and not valid_face_size(width, height):
+                bad_size_count += 1
+
+                print(
+                    f"Face size warning ({bad_size_count}/"
+                    f"{MAX_BAD_SIZE_COUNT}): "
+                    f"{width:.2f} x {height:.2f} m",
+                    flush=True
+                )
+
+                # Stop temporarily while checking the next frame.
+                if args.drive:
+                    pub.publish(Twist())
+
+                if bad_size_count >= MAX_BAD_SIZE_COUNT:
+                    raise ValueError(
+                        f"Panel face size repeatedly invalid: "
+                        f"{width:.2f} x {height:.2f} m"
+                    )
+
+                continue
+
+            # A valid measurement resets the consecutive-error counter.
+            bad_size_count = 0
+
             if not started:
                 history.append(z)
 
@@ -521,7 +573,8 @@ def main():
 
             if z <= STOP_DEPTH:
                 print(
-                    f"Stop threshold reached at camera depth {z:.3f} m",
+                    f"Stop threshold reached at camera depth "
+                    f"{z:.3f} m",
                     flush=True
                 )
 
