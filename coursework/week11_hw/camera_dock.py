@@ -130,7 +130,10 @@ def main():
     odometry = deque(maxlen=1)
     if args.final_travel and args.drive:
         from nav_msgs.msg import Odometry
-        node.create_subscription(Odometry, "/odom", odometry.append, qos_profile_sensor_data)
+        def receive_odometry(msg):
+            odometry.append(msg)
+
+        node.create_subscription(Odometry, "/odom", receive_odometry, qos_profile_sensor_data)
     def calibration(msg):
         nonlocal info
         info = msg
