@@ -10,6 +10,7 @@ from statistics import median
 TARGET_GAP = 0.10
 HANDOFF_DEPTH = 0.60
 SPEED = 0.035
+TRAVEL_TOLERANCE = 0.08  # metres of difference between camera and odometry travel
 
 
 def projected_motion(start, pose):
@@ -25,6 +26,15 @@ def plan(depth, offset, stop_lead):
     travel = depth - offset - TARGET_GAP - stop_lead
     final = max(0.0, HANDOFF_DEPTH - offset - TARGET_GAP - stop_lead)
     return travel, final
+
+
+def checked_panel_depth(initial_depth, ranges, odom_travel):
+    depth = median(z for _, z in ranges)
+    camera_travel = initial_depth - depth
+    if abs(camera_travel - odom_travel) > TRAVEL_TOLERANCE + 1e-9:
+        raise ValueError(f"Camera travel {camera_travel:.3f} m and odometry travel "
+                         f"{odom_travel:.3f} m disagree by more than {TRAVEL_TOLERANCE:.2f} m")
+    return depth
 
 
 def main():
@@ -162,6 +172,7 @@ def main():
                 z = ranges[-1][1]
                 if abs(initial-z-traveled) > 0.04:
                     raise ValueError("Camera and odometry disagree")
+                z = checked_panel_depth(initial, ranges, traveled)
                 remaining = z - offset - TARGET_GAP - args.stop_lead
                 if remaining <= 0:
                     break
