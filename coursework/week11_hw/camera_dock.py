@@ -1,5 +1,6 @@
 
 """Approach and dock with the hanging panel using camera alignment and odometry."""
+
 import argparse
 import math
 import time
@@ -37,7 +38,10 @@ def align_panel(pub, center_x, fx, image_width, Twist):
     )
 
     if abs(angular_speed) < ALIGN_MIN_SPEED:
-        angular_speed = math.copysign(ALIGN_MIN_SPEED, angular_speed)
+        angular_speed = math.copysign(
+            ALIGN_MIN_SPEED,
+            angular_speed
+        )
 
     command = Twist()
     command.angular.z = angular_speed
@@ -55,7 +59,10 @@ def final_approach(node, pub, samples, distance, twist, spin):
             raise ValueError("No /odom at handoff; staying stopped")
 
         msg = samples[-1]
-        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        stamp = (
+            msg.header.stamp.sec
+            + msg.header.stamp.nanosec * 1e-9
+        )
         age = node.get_clock().now().nanoseconds * 1e-9 - stamp
 
         if not -0.05 <= age <= 0.30:
@@ -71,7 +78,9 @@ def final_approach(node, pub, samples, distance, twist, spin):
             and math.isfinite(p.x)
             and math.isfinite(p.y)
         ):
-            raise ValueError("Final leg stopped: invalid odometry pose")
+            raise ValueError(
+                "Final leg stopped: invalid odometry pose"
+            )
 
         yaw = math.atan2(
             2 * (q.w*q.z + q.x*q.y),
@@ -120,8 +129,15 @@ def final_approach(node, pub, samples, distance, twist, spin):
 
         dx, dy = x-x0, y-y0
 
-        forward = dx*math.cos(yaw0) + dy*math.sin(yaw0)
-        lateral = dy*math.cos(yaw0) - dx*math.sin(yaw0)
+        forward = (
+            dx*math.cos(yaw0)
+            + dy*math.sin(yaw0)
+        )
+
+        lateral = (
+            dy*math.cos(yaw0)
+            - dx*math.sin(yaw0)
+        )
 
         turn = math.atan2(
             math.sin(yaw-yaw0),
@@ -165,7 +181,9 @@ def final_approach(node, pub, samples, distance, twist, spin):
             progress_mark = forward
 
         if now-progress_time > 0.6:
-            raise ValueError("Final leg stopped: no measured progress")
+            raise ValueError(
+                "Final leg stopped: no measured progress"
+            )
 
         moving = True
 
@@ -179,12 +197,14 @@ def edges(line, center):
     right = np.flatnonzero(~line[center:])
 
     if not line[center] or not left.size or not right.size:
-        raise ValueError("Panel edge missing; check aim and visibility")
+        raise ValueError(
+            "Panel edge missing; check aim and visibility"
+        )
 
     return int(left[-1]+1), int(center+right[0])
 
 
-def panel(depth, fx, fy):
+def panel(depth, fx, fy, check_size=True):
     """Detect the panel and return its depth, size, and horizontal center."""
     h, w = depth.shape
     y, x = h//2, w//2
@@ -193,7 +213,9 @@ def panel(depth, fx, fy):
     samples = patch[np.isfinite(patch) & (patch > 0)]
 
     if samples.size < 40:
-        raise ValueError("Insufficient valid depth at image center")
+        raise ValueError(
+            "Insufficient valid depth at image center"
+        )
 
     z = float(np.median(samples))
     near = np.abs(depth-z) < 0.05
@@ -211,13 +233,19 @@ def panel(depth, fx, fy):
     width = (x1-x0)*z/fx
     height = (y1-y0)*z/fy
 
-    if abs(width-0.420) > 0.06 or abs(height-0.32385) > 0.05:
+    # Only enforce expected dimensions after alignment.
+    if check_size and (
+        abs(width-0.420) > 0.06
+        or abs(height-0.32385) > 0.05
+    ):
         raise ValueError(
             f"Unexpected face size {width:.2f} x {height:.2f} m"
         )
 
     if near[y0:y1, x0:x1].mean() < 0.75:
-        raise ValueError("Panel interior has inconsistent depth")
+        raise ValueError(
+            "Panel interior has inconsistent depth"
+        )
 
     center_x = (x0+x1)/2.0
 
@@ -324,7 +352,10 @@ def main():
             rclpy.spin_once(node, timeout_sec=0.03)
             now = time.monotonic()
 
-            if motion_commanded and now-last_frame > FRESH_SECONDS:
+            if (
+                motion_commanded
+                and now-last_frame > FRESH_SECONDS
+            ):
                 raise ValueError(
                     "Depth stream stopped or timestamps became stale"
                 )
@@ -337,7 +368,9 @@ def main():
 
             if frame is None:
                 if last_stamp == 0:
-                    waiting = "Waiting for a fresh aligned depth image"
+                    waiting = (
+                        "Waiting for a fresh aligned depth image"
+                    )
                 continue
 
             msg, frame = frame, None
@@ -351,14 +384,20 @@ def main():
                 node.get_clock().now().nanoseconds-stamp
             )*1e-9
 
-            if stamp <= last_stamp or not -0.05 <= age <= FRESH_SECONDS:
-                waiting = "Depth timestamps are stale or out of order"
+            if (
+                stamp <= last_stamp
+                or not -0.05 <= age <= FRESH_SECONDS
+            ):
+                waiting = (
+                    "Depth timestamps are stale or out of order"
+                )
                 continue
 
             last_stamp = stamp
 
             if (
-                (msg.width, msg.height) != (info.width, info.height)
+                (msg.width, msg.height)
+                != (info.width, info.height)
                 or msg.header.frame_id != info.header.frame_id
                 or not all(
                     np.isfinite(f) and f > 0
@@ -370,7 +409,9 @@ def main():
                 )
 
             if msg.encoding not in ("16UC1", "32FC1"):
-                raise ValueError("Unsupported depth encoding "+msg.encoding)
+                raise ValueError(
+                    "Unsupported depth encoding "+msg.encoding
+                )
 
             depth = bridge.imgmsg_to_cv2(msg).astype(np.float32)
 
@@ -378,11 +419,15 @@ def main():
                 depth *= 0.001
 
             try:
+                # Before alignment, allow apparent face dimensions
+                # to differ. After alignment, enforce expected size.
                 z, width, height, center_x = panel(
                     depth,
                     info.k[0],
-                    info.k[4]
+                    info.k[4],
+                    check_size=aligned
                 )
+
             except ValueError as error:
                 if motion_commanded:
                     raise
@@ -429,6 +474,7 @@ def main():
                 if aligned_count >= 5:
                     pub.publish(Twist())
                     aligned = True
+
                     print(
                         "Panel centered. Starting forward approach.",
                         flush=True
@@ -439,9 +485,14 @@ def main():
             if not started:
                 history.append(z)
 
-                waiting = "Waiting for three consistent panel measurements"
+                waiting = (
+                    "Waiting for three consistent panel measurements"
+                )
 
-                if len(history) < 3 or max(history)-min(history) > 0.03:
+                if (
+                    len(history) < 3
+                    or max(history)-min(history) > 0.03
+                ):
                     continue
 
                 print(
@@ -452,15 +503,21 @@ def main():
 
                 if not args.drive:
                     print(
-                        f"Requested final travel: {args.final_travel:.3f} m"
+                        f"Requested final travel: "
+                        f"{args.final_travel:.3f} m"
                     )
                     return
 
                 progress_time = now
                 progress_depth = z
 
-            if previous is not None and abs(z-previous) > 0.08:
-                raise ValueError("Panel depth jumped; verify target")
+            if (
+                previous is not None
+                and abs(z-previous) > 0.08
+            ):
+                raise ValueError(
+                    "Panel depth jumped; verify target"
+                )
 
             if z <= STOP_DEPTH:
                 print(
