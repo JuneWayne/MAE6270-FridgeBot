@@ -9,7 +9,7 @@ from collections import deque
 import numpy as np
 
 
-STOP_DEPTH = 0.60       # Switch to odometry at 0.60 m from panel
+STOP_DEPTH = 0.30       # Switch to odometry at 0.30 m from panel
 FRESH_SECONDS = 0.40
 CAMERA = "/camera/camera"
 
