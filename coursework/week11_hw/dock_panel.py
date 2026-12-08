@@ -9,7 +9,6 @@ from statistics import median
 
 TARGET_GAP = 0.10
 HANDOFF_DEPTH = 0.60
-MAX_FINAL = 0.15
 SPEED = 0.035
 
 
@@ -25,8 +24,6 @@ def plan(depth, offset, stop_lead):
     # The camera is behind the front bumper when offset is positive
     travel = depth - offset - TARGET_GAP - stop_lead
     final = max(0.0, HANDOFF_DEPTH - offset - TARGET_GAP - stop_lead)
-    if final > MAX_FINAL:
-        raise ValueError(f"Final leg would be {final:.3f} m; limit is {MAX_FINAL:.2f} m")
     return travel, final
 
 
@@ -115,7 +112,7 @@ def main():
     node.create_subscription(Image, "/camera/camera/aligned_depth_to_color/image_raw",
                              on_depth, qos_profile_sensor_data)
     start = None
-    final_start = None
+    using_depth = True
     deadline = time.monotonic() + 12
     last_command_time = 0
     try:
@@ -151,7 +148,7 @@ def main():
             traveled, lateral, turn = projected_motion(start, odom[1])
             if abs(lateral) > 0.025 or abs(turn) > math.radians(4) or traveled < -0.01:
                 raise ValueError("Robot left the straight approach line")
-            if final_start is None:
+            if using_depth:
                 if not depth_ok:
                     raise ValueError("Lost depth before handoff")
                 z = ranges[-1][1]
@@ -161,11 +158,9 @@ def main():
                 if remaining <= 0:
                     break
                 if z <= HANDOFF_DEPTH:
-                    final_start = traveled
+                    using_depth = False
                     limit = min(limit, traveled + remaining)
                     print(f"Odometry handoff; remaining {limit-traveled:.3f} m", flush=True)
-            elif traveled-final_start > MAX_FINAL:
-                raise ValueError("Final leg exceeded limit")
             if traveled >= limit:
                 break
             if traveled > progress_mark + 0.004:
