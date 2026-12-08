@@ -7,7 +7,7 @@ from collections import deque
 import numpy as np
 
 
-STOP_DEPTH = 0.65  # metres from camera; lab depth dropped out around 0.53 m
+STOP_DEPTH = 0.4  # metres from camera; lab depth dropped out around 0.53 m
 FRESH_SECONDS = 0.40
 CAMERA = "/camera/camera"
 
