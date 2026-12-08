@@ -36,7 +36,11 @@ def main():
     parser.add_argument("--stop-lead", type=float, default=0.0,
                         help="measured travel after zero command, metres")
     parser.add_argument("--drive", action="store_true", help="enable motor commands")
+    parser.add_argument("--panel-depth", type=float,
+                        help="starting depth supplied by the panel measurement, metres")
     args = parser.parse_args()
+    if args.panel_depth is not None and (not math.isfinite(args.panel_depth) or args.panel_depth <= 0):
+        parser.error("Panel depth must be positive and finite")
     if not all(math.isfinite(v) for v in (args.cal_depth, args.cal_gap, args.stop_lead)):
         parser.error("Measurements must be finite")
     if min(args.cal_gap, args.cal_depth) <= 0 or args.stop_lead < 0:
@@ -129,6 +133,10 @@ def main():
                 if not odom_ok or not depth_ok or max(z for _, z in ranges)-min(z for _, z in ranges) > 0.025:
                     continue
                 initial = median(z for _, z in ranges)
+                if args.panel_depth is not None:
+                    if abs(initial - args.panel_depth) > 0.04:
+                        raise ValueError("Panel depth changed before docking. Re-aim and retry.")
+                    initial = args.panel_depth
                 if initial <= HANDOFF_DEPTH:
                     raise ValueError("Start farther back than 0.60 m camera depth")
                 limit, final = plan(initial, offset, args.stop_lead)
