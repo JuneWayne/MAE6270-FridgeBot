@@ -1,4 +1,5 @@
 from copy import deepcopy
+import math
 
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Pose, PoseStamped
@@ -13,6 +14,10 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from .route_display import RouteDisplay
 
+# Inside 0.5 m MPPI stops preferring forward motion (threshold_to_consider), so a return goal
+# that close to the robot made it drive back and forth; such a waypoint is skipped
+SKIP_RADIUS = 0.5
+
 
 class WaypointMission(Node):
     def __init__(self):
@@ -25,6 +30,7 @@ class WaypointMission(Node):
         self.return_index = None
         self.busy = False
         self.at_destination = False
+        self.robot = None
         self.status = 'Waiting for map'
         self.create_subscription(PoseStamped, '/route/waypoint', self.click, 10)
         self.create_service(Trigger, '/route/return', self.start_return)
@@ -41,6 +47,7 @@ class WaypointMission(Node):
         robot.position.x = tf.transform.translation.x
         robot.position.y = tf.transform.translation.y
         robot.orientation = tf.transform.rotation
+        self.robot = robot
         if not self.poses:
             self.poses.append(robot)
             self.status = 'Ready'
@@ -49,7 +56,7 @@ class WaypointMission(Node):
 
     def click(self, msg):
         if self.busy or self.return_index is not None:
-            self.get_logger().warning('Wait for the active leg or start a new mission after return')
+            self.get_logger().warning('Wait for the active leg or the return to finish')
             return
         if msg.header.frame_id != 'map' or not self.poses or not self.nav.server_is_ready():
             self.get_logger().warning('Wait for Home and active Nav2 before selecting a map goal')
@@ -75,8 +82,30 @@ class WaypointMission(Node):
         return response
 
     def send_return_leg(self):
+        while self.return_index > 0 and self.distance(self.poses[self.return_index]) < SKIP_RADIUS:
+            self.get_logger().info(f'Skipping W{self.return_index}: robot is within {SKIP_RADIUS} m')
+            self.return_index -= 1
         target = f'W{self.return_index}' if self.return_index else 'Home'
-        return self.send(self.poses[self.return_index], f'Return to {target}')
+        return self.send(self.facing_robot_path(self.poses[self.return_index]), f'Return to {target}')
+
+    def distance(self, pose):
+        if self.robot is None:
+            return math.inf
+        return math.hypot(pose.position.x - self.robot.position.x,
+                          pose.position.y - self.robot.position.y)
+
+    def facing_robot_path(self, pose):
+        # Outbound headings point the wrong way on the return, so face the direction of travel
+        goal = deepcopy(pose)
+        if self.robot is None or self.distance(pose) < 1e-3:
+            return goal
+        yaw = math.atan2(pose.position.y - self.robot.position.y,
+                         pose.position.x - self.robot.position.x)
+        goal.orientation.x = 0.0
+        goal.orientation.y = 0.0
+        goal.orientation.z = math.sin(yaw / 2)
+        goal.orientation.w = math.cos(yaw / 2)
+        return goal
 
     def send(self, pose, label):
         self.busy = True
@@ -124,6 +153,10 @@ class WaypointMission(Node):
         if self.return_index >= 0:
             self.send_return_leg()
         else:
+            # Keep Home and clear the old route, so the next map goal starts a new mission
+            self.poses = self.poses[:1]
+            self.return_index = None
+            self.at_destination = False
             self.status = 'Home reached'
             self.get_logger().info(self.status)
 

@@ -84,10 +84,17 @@ class MotorInterface(Node):
         # Convert requested RPM into an estimated drive value without encoder feedback
         max_command = MotorSettings.MAX_COMMAND
 
-        self.targets = (
-            round(left_rpm / self.estimated_full_drive_rpm * max_command),
-            round(right_rpm / self.estimated_full_drive_rpm * max_command),
-        )
+        raw_left = left_rpm / self.estimated_full_drive_rpm * max_command
+        raw_right = right_rpm / self.estimated_full_drive_rpm * max_command
+
+        # Measured: turning in place needs about 85-90 drive; smaller requests stall
+        min_drive = 85 if raw_left * raw_right < 0 else 50
+        def lift(value):
+            if abs(value) < 3:
+                return 0
+            return int(math.copysign(max(abs(value), min_drive), value))
+
+        self.targets = (lift(raw_left), lift(raw_right))
 
         # Record fresh input only after the complete command has been calculated
         self.last_command = time.monotonic()
