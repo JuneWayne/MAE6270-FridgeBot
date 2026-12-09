@@ -1,0 +1,9 @@
+digraph G {
+"base_link" -> "velodyne"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"odom" -> "base_link"[label=" Broadcaster: default_authority\nAverage rate: 6.94\nBuffer length: 2.017\nMost recent transform: 1796415105.374885\nOldest transform: 1796415103.357601\n"];
+"map" -> "odom"[label=" Broadcaster: default_authority\nAverage rate: 5.887\nBuffer length: 3.227\nMost recent transform: 1796415105.471478\nOldest transform: 1796415102.243981\n"];
+edge [style=invis];
+ subgraph cluster_legend { style=bold; color=black; label ="view_frames Result";
+"Recorded at time: 1796415105.897156"[ shape=plaintext ] ;
+}->"map";
+}

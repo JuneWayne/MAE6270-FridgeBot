@@ -1,7 +1,23 @@
 <launch>
   <arg name="params_file"/>
+  <!-- Docking settings; camera:=false leaves the D435i to another terminal -->
+  <arg name="camera" default="true"/>
+  <arg name="dock_gap" default="0.10"/>
+  <arg name="dock_pause" default="3.0"/>
   <executable cwd="$(dirname)/.." cmd="python3 -m fridgebot.navigation.waypoint_mission"
               name="waypoint_mission" output="screen" on_exit="shutdown"/>
+  <!-- One service call at the last waypoint docks, backs out, then starts the route return -->
+  <executable cwd="$(dirname)/.."
+              cmd="python3 -m fridgebot.navigation.dock_mission --ros-args -p gap:=$(var dock_gap) -p pause:=$(var dock_pause)"
+              name="dock_mission" output="screen"/>
+  <!-- Low camera load leaves CPU for ICP odometry, Nav2 and SLAM -->
+  <include if="$(var camera)" file="$(find-pkg-share realsense2_camera)/launch/rs_launch.py">
+    <arg name="enable_color" value="true"/>
+    <arg name="enable_depth" value="true"/>
+    <arg name="align_depth.enable" value="true"/>
+    <arg name="rgb_camera.color_profile" value="640x480x15"/>
+    <arg name="depth_module.depth_profile" value="640x480x15"/>
+  </include>
   <include file="$(find-pkg-share nav2_bringup)/launch/bringup_launch.py">
     <arg name="params_file" value="$(var params_file)"/>
     <arg name="use_localization" value="False"/>

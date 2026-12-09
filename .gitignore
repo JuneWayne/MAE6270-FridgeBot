@@ -2,3 +2,10 @@
 __pycache__/
 *.pyc
 *.pyo
+
+# Keep colcon output, large map databases and local credentials out of commits
+build/
+install/
+log/
+*.db
+fridge_token.txt
