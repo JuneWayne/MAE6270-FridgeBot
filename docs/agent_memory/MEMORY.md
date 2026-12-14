@@ -1,0 +1,2 @@
+- [Robot network and LiDAR subnet](robot-network-lidar-subnet.md) — Wi-Fi and VLP-16 share 192.168.1.0/24; narrow the LiDAR route for a base PC
+- [Base station dock workflow](base-station-dock-workflow.md) — RViz waypoints, manual rqt dock trigger, automatic return
