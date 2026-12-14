@@ -1,0 +1,17 @@
+trial,scan_rate_hz,publish_period_s,voxel_size_m,requested_timeout_s,applied_timeout_s,status,samples,map_mean_ms,map_max_age_ms,odom_mean_ms,odom_max_age_ms,scan_age_p95_ms,input_abs_p95_ms,tf_abs_p95_ms,tf_abs_max_ms,within_target,error
+1,0,0.02,0.05,0.1,,invalid,,,,,,,,,,,Missing map -> odom after warmup
+2,0,0.02,0.05,0.2,,invalid,,,,,,,,,,,No occupancy grid or no advancing transform
+3,0,0.02,0.05,0.3,,invalid,,,,,,,,,,,No occupancy grid or no advancing transform
+4,0,0.02,0.05,0.4,,invalid,,,,,,,,,,,No occupancy grid or no advancing transform
+5,0,0.02,0.05,0.5,,invalid,,,,,,,,,,,No occupancy grid or no advancing transform
+6,0,0.02,0.05,0.6,,invalid,,,,,,,,,,,Missing map -> odom after warmup
+7,0,0.02,0.05,0.7,,invalid,,,,,,,,,,,No occupancy grid or no advancing transform
+8,0,0.02,0.05,0.8,,invalid,,,,,,,,,,,No occupancy grid or no advancing transform
+9,0,0.02,0.05,0.9,,invalid,,,,,,,,,,,No occupancy grid or no advancing transform
+10,0,0.02,0.05,1.0,,invalid,,,,,,,,,,,No occupancy grid or no advancing transform
+11,0,0.02,0.1,0.1,0.1,ok,596,3370.5546622550337,10267.098418,228.18471820134226,382.430762,8906.14768,8906.14768,8806.14768,10267.098418,False,
+12,0,0.02,0.1,0.2,,invalid,,,,,,,,,,,Missing map -> odom after warmup
+13,0,0.02,0.1,0.3,,invalid,,,,,,,,,,,Missing map -> odom after warmup
+14,0,0.02,0.1,0.4,0.4,ok,596,4044.869038798658,12791.728469,226.4298888389262,340.156155,11727.889839,11727.889839,11327.889839,12791.728469,False,
+15,0,0.02,0.1,0.5,0.5,ok,596,2824.145808672819,8048.799389,238.6853875184564,433.881298,7790.842117,7790.842117,7290.842117,8048.799389,False,
+16,0,0.02,0.1,0.6,0.6,ok,596,3165.7644736879197,10771.107182,237.43490461409394,433.680241,9910.349177,9910.349177,9310.349177,10771.107182,False,

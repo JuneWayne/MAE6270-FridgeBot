@@ -4,7 +4,7 @@
 **Team 3:** Ethan Cao, Eric He, Ray Fang, Katherine Craig
 **Repository:** <https://github.com/JuneWayne/MAE6270-FridgeBot>, branch `refactored-main`
 **Period covered:** November 20 to December 9, 2026
-**Written:** December 9, 2026
+**Written:** December 9, 2026. **Updated:** December 14, 2026 (grid search analysis, LiDAR height fix)
 
 ---
 
@@ -29,7 +29,6 @@ It is written for two readers:
 |---|---|
 | **Verified** | Measured on the robot, or read from code or logs on the robot PC |
 | **Untested** | Written and checked offline, but not yet run on the robot |
-| **To confirm** | Reported by the team, but no record exists in the repository or on the robot PC |
 
 ---
 
@@ -56,7 +55,8 @@ FridgeBot is a differential-drive robot. The final task has three parts:
 
 ### 1.3 Main results in one list
 
-- ICP odometry works only with a voxel size of 0.15 m or larger on this CPU. Sizes 0.05 m and 0.10 m failed in 20 of 20 grid-search trials. The robot uses 0.20 m.
+- ICP odometry works only with a voxel size of 0.15 m or larger on this CPU. Sizes 0.05 m and 0.10 m failed in 20 of 20 grid-search trials. SLAM keeps up only from 0.25 m (data age about 200 ms). At 0.20 m, the robot's current value, SLAM lags 0.8–8 s. `transform_timeout` does not make data fresher: it only post-dates the transform stamp.
+- The LiDAR now also gives a scan of every height from 0.10 m to 1.0 m (`/scan_low`, from `pointcloud_to_laserscan`), not only the single ring at 0.96 m.
 - Waypoint goals stopped failing after these fixes: synchronised clocks, `transform_timeout` raised from 0 to 0.5, then 1.5, then 2.5 s, and `restamp_tf: true` in SLAM Toolbox.
 - Docking became reliable after these changes:
   - a perception pipeline based on colour, a fitted plane and the board edges
@@ -97,6 +97,7 @@ The robot runs three terminals, in this order. The base PC runs RViz and rqt.
 | T1 | `ros2 launch ./launch/robot_interfaces.launch.xml` | Motor interface, LiDAR mount transform, Velodyne driver, cloud converter, laser scan node, ICP odometry |
 | T2 | `bash scripts/start_navigation.sh` | Nav2 (all servers), `waypoint_mission`, `dock_mission`, RealSense camera |
 | T3 | `ros2 launch slam_toolbox online_async_launch.py slam_params_file:="$PWD/config/slam.yaml" use_sim_time:=false` | SLAM Toolbox |
+| T4 | `ros2 run pointcloud_to_laserscan pointcloud_to_laserscan_node` with the arguments in Section 5.2 (also in `robopc_commands.txt`) | Multi-height scan `/scan_low` |
 | Base | `rviz2 -d config/live_navigation.rviz` and `rqt` | Map view, **2D Goal Pose** tool, Service Caller |
 
 `start_navigation.sh` first runs `fridgebot/navigation/navigation_params.py`. That script reads the installed `nav2_params.yaml`, applies the robot settings and writes a temporary file. Then it starts `launch/navigation.launch.xml` with that file. Extra arguments pass through to the launch file, for example `camera:=false` or `dock_gap:=0.11`.
@@ -124,6 +125,10 @@ flowchart LR
     SLAM[slam_toolbox]
   end
 
+  subgraph T4[T4: height scan]
+    P2L[pointcloud_to_laserscan_node]
+  end
+
   subgraph T2[T2: navigation.launch.xml]
     BT[bt_navigator]
     PLN[planner_server]
@@ -146,6 +151,8 @@ flowchart LR
   VDRV -- /velodyne_packets --> VTF
   VTF -- /velodyne_points --> ICP
   VTF -- /velodyne_points --> VSCAN
+  VTF -- /velodyne_points --> P2L
+  P2L -- /scan_low --> RVIZ
   VSCAN -- /scan --> SLAM
   VSCAN -- /scan --> CTL
   VSCAN -- /scan --> CM
@@ -196,6 +203,7 @@ flowchart TD
 | `velodyne_driver_node` | `velodyne` | UDP 2368 | `/velodyne_packets` | — |
 | `velodyne_transform_node` | `velodyne` | `/velodyne_packets` | `/velodyne_points` (PointCloud2, 16 rings) | — |
 | `velodyne_laserscan_node` | `velodyne` (`ring: -1`) | `/velodyne_points` | `/scan` (LaserScan, one ring) | — |
+| `pointcloud_to_laserscan_node` | `pointcloud_to_laserscan` (T4) | `/velodyne_points` (as `cloud_in`) | `/scan_low` (LaserScan, all points 0.10–1.0 m high) | — |
 | `lidar_mount` | `tf2_ros` static publisher | — | `/tf_static` `base_link → velodyne` | — |
 | `icp_odometry` | `rtabmap_odom` via `scripts/vlp16.sh odom` | `/velodyne_points` (as `scan_cloud`) | `/odom`, TF `odom → base_link` | `/icp_odometry/reset_odom`, `/icp_odometry/reset_odom_to_pose` |
 | `motor_interface` | `fridgebot/drive/robot_motor.py`, `motor_interface.py` | `/cmd_vel` (Twist) | — | — |
@@ -272,7 +280,7 @@ Settings (from `launch/robot_interfaces.launch.xml` and `scripts/vlp16.sh odom`)
 | Parameter | Value | Reason |
 |---|---|---|
 | Input | `scan_cloud = /velodyne_points` (full 3D cloud, all 16 rings) | More structure to match than one 2D ring |
-| `Icp/VoxelSize` | **0.20 m** | Chosen from the grid search (Section 4.3) |
+| `Icp/VoxelSize` | **0.20 m** | Raised from 0.10 m after the grid search (Section 4.3). The analysis recommends 0.25 m |
 | `Icp/MaxCorrespondenceDistance` | 0.3 m | |
 | `Icp/MaxTranslation` | 0.8 m | Rejects jumps larger than this between frames |
 | `Reg/Force3DoF` | true | Motion on a level floor: x, y, yaw only |
@@ -313,35 +321,55 @@ The team suspected two linked settings: the ICP voxel size (CPU load, so odometr
 | `map_mean_ms` | Mean age of the `map → odom` stamp. Negative means the stamp is in the future |
 | `tf_abs_p95_ms` | 95th percentile of the larger absolute stamp error of the two transforms |
 
-**Results** (full run `~/tf-sweep-38wlyla5`, 100 trials, Verified):
+**Two runs.** A first run (`~/tf-sweep-w3ctxuqv`, 16 trials) stopped early. In it, voxel 0.05 m failed 10/10 and voxel 0.10 m gave a map in 4 of 6 trials, but with map data 3–4 s old. The full run (`~/tf-sweep-38wlyla5`, 100 trials, Dec 4) is the basis below. Both result files are in `docs/grid_search/`.
 
-| Voxel size (m) | Valid trials | Median odom age (ms) | Median `tf_abs_p95` (ms) |
+**How to read the metrics.** SLAM Toolbox stamps `map → odom` at the **scan time plus `transform_timeout`** (the sweep ran with `restamp_tf: false`). So the raw stamp age mixes two things: the real lag of the data, and an artificial shift into the future. The script separates them:
+
+- `scan_age_p95_ms` = stamp age + timeout = the **real age of the scan** behind `map → odom` (95th percentile). This shows whether SLAM keeps up.
+- `odom_mean_ms` = mean age of `odom → base_link`. This shows whether ICP keeps up.
+- `tf_abs_p95_ms` = the stamp error that Nav2 sees, post-dating included.
+- `within_target` is always `False`, because the target was left at its default of 0 ms. Ignore it.
+
+![Grid search heatmaps](docs/grid_search/grid_heatmaps.png)
+
+**Results by voxel size** (median over the 10 timeouts):
+
+| Voxel size (m) | Valid trials | ICP odometry age, mean (ms) | SLAM data age, p95 (ms) | Range of SLAM data age (ms) |
+|---|---|---|---|---|
+| 0.05 | **0 / 10** | — | — | — |
+| 0.10 | **0 / 10** | — | — | — |
+| 0.15 | 10 / 10 | 210 | 8593 | 4 670–23 932 |
+| **0.20 (robot now)** | 10 / 10 | 150 | **1688** | 824–8115 |
+| **0.25 (recommended)** | 10 / 10 | 123 | **209** | 176–294 |
+| 0.30 | 9 / 10 | 119 | 191 | |
+| 0.35 | 9 / 10 | 116 | 189 | |
+| 0.40 | 10 / 10 | 115 | 188 | |
+| 0.45 | 10 / 10 | 115 | 194 | |
+| 0.50 | 10 / 10 | 110 | 192 | |
+
+![Effect of voxel size](docs/grid_search/grid_voxel_effect.png)
+
+**Results by timeout** (median over the 60 trials with voxel ≥ 0.25 m):
+
+| `transform_timeout` (s) | SLAM data age, p95 (ms) | `map → odom` stamp age, mean (ms) | Stamp error, p95 (ms) |
 |---|---|---|---|
-| 0.05 | **0 / 10** | — | — |
-| 0.10 | **0 / 10** | — | — |
-| 0.15 | 10 / 10 | 210 | 8253 |
-| **0.20** | 10 / 10 | 150 | 1243 |
-| 0.25 | 10 / 10 | 123 | 471 |
-| 0.30 | 9 / 10 | 119 | 431 |
-| 0.35 | 9 / 10 | 116 | 431 |
-| 0.40 | 10 / 10 | 115 | 488 |
-| 0.45 | 10 / 10 | 115 | 489 |
-| 0.50 | 10 / 10 | 110 | 496 |
+| 0.1 | 192 | +29 | 185 |
+| 0.2 | 207 | −71 | 179 |
+| 0.5 | 192 | −371 | 432 |
+| 1.0 | 202 | −873 | 936 |
 
-| Requested `transform_timeout` (s) | Median `map_mean_ms` | Median `tf_abs_p95` (ms) |
-|---|---|---|
-| 0.1 | +31 | 189 |
-| 0.2 | −65 | 190 |
-| 0.5 | −368 | 435 |
-| 1.0 | −867 | 936 |
+![Effect of the timeout](docs/grid_search/grid_timeout_effect.png)
 
-**What the grid showed**
+**Conclusions**
 
-1. **Fine voxels overload the CPU.** At 0.05 m and 0.10 m, ICP could not keep up. No trial produced a map with advancing transforms (errors: "No occupancy grid or no advancing transform", "Missing map → odom after warmup"). The old setting was 0.10 m, which explains the odometry freezes.
-2. **0.15 m works but is slow** (odom age 210 ms, large timing errors).
-3. **0.20 m and larger work well.** The team chose **0.20 m** (commit `0ae8c84`): the smallest size with a stable rate, so it keeps the most detail for matching.
-4. **The SLAM transform is post-dated by about the timeout.** `map_mean_ms` falls by about 100 ms for each 0.1 s of timeout. So a larger timeout stamps `map → odom` further into the future. A still robot scores best with small timeouts. But a moving robot needs a transform that is still valid when Nav2 looks it up later, so the navigation runs used larger values (Section 5.2).
-5. **Limit of the method:** the sweep ran with the robot standing still. It cannot show whether ICP keeps track during a turn.
+1. **Voxel size is the parameter that matters.** It sets the ICP CPU load, and the CPU is shared with SLAM.
+   - 0.05 m and 0.10 m: ICP uses all the CPU. No trial produced a map with advancing transforms (20/20 failed). The old setting was 0.10 m, which explains the odometry freezes of up to 30 s.
+   - 0.15 m and 0.20 m: ICP runs, but it starves SLAM. The real SLAM data age is 0.8–24 s, and it varies a lot from trial to trial.
+   - **0.25 m and larger: SLAM keeps up.** The data age drops to about 190–210 ms and stays flat. Odometry age falls from 150 ms (0.20 m) to 123 ms (0.25 m), then improves only a little (110 ms at 0.50 m).
+2. **Recommendation: 0.25 m.** It is the smallest voxel where both ICP and SLAM keep up in 10/10 trials, so ICP keeps the most detail for matching. The robot runs 0.20 m (commit `0ae8c84`), which is on the edge: valid in 10/10 trials, but with SLAM lagging 0.8–8 s. Change `--voxel-size 0.20` to `0.25` in `launch/robot_interfaces.launch.xml`, then test a turn-heavy route, because a coarser voxel can match worse during turns.
+3. **`transform_timeout` does not make data fresher.** The real data age stays at about 190 ms for every timeout. The stamp moves about 1000 ms into the future for each 1 s of timeout. A still robot therefore scores best at 0.1–0.2 s.
+4. **Why navigation still needed a large timeout.** Nav2 looks up `map → odom` at the time of its own data, which can be newer than the last SLAM transform. A post-dated stamp covers that gap, so the "extrapolation" aborts stopped at 1.5 s. On Dec 8 the team set `restamp_tf: true`, which stamps the transform with the current time instead. The sweep did not test that mode.
+5. **Limits.** The robot stood still in every trial. One trial per cell, so single cells are noisy (two failures at 0.30 and 0.35 m have no pattern). The sweep did not measure odometry accuracy, only timing.
 
 ---
 
@@ -353,23 +381,32 @@ The team suspected two linked settings: the ICP voxel size (CPU load, so odometr
 - `velodyne_laserscan_node` makes the 2D `/scan` from **one ring only** (`ring: -1` selects the ring closest to horizontal). The LiDAR is at 0.96 m, so `/scan` sees obstacles only in a thin slice at about 0.96 m height.
 - `/scan` feeds SLAM Toolbox, both Nav2 costmaps (`obstacle_layer`, which replaces the default `voxel_layer` in `navigation_params.py`) and `collision_monitor`.
 - **ICP odometry uses the full 3D cloud** (`scan_cloud = /velodyne_points`, all 16 rings). The comment in `launch/robot_interfaces.launch.xml` is: "Use the 3D cloud for odometry and leave the 2D scan for SLAM".
-- The package `pointcloud_to_laserscan` is installed on the robot, but no file in the repository uses it.
+- The package `pointcloud_to_laserscan` is installed on the robot. It runs by hand in terminal T4 (Section 5.2); no launch file starts it.
 
-### 5.2 To confirm: the "all levels" change
+### 5.2 The fix: a scan of all heights with `pointcloud_to_laserscan`
 
-The team reports a fix that let the LiDAR detect objects at all heights in front of the robot, not only at the fixed plane of one ring. **No record of this change exists in the repository (any branch), in the robot's ROS logs or in the home folder of the robot PC.** The robot code on December 9 still sends a one-ring `/scan` to SLAM and the costmaps.
+The single ring at 0.96 m misses obstacles that are lower or higher than that plane, for example table legs, chair seats, low boxes and the docking frame. The team added a fourth robot terminal (recorded in `robopc_commands.txt`):
 
-Before you use this section in the presentation, record:
+```bash
+ros2 run pointcloud_to_laserscan pointcloud_to_laserscan_node --ros-args \
+  -r cloud_in:=/velodyne_points -r scan:=/scan_low \
+  -p target_frame:=base_link -p min_height:=0.10 -p max_height:=1.0 \
+  -p range_min:=0.40 -p range_max:=10.0 -p angle_increment:=0.0087 -p use_inf:=true
+```
 
-1. Which change was made:
-   - (a) the ICP input changed from `/scan` to the full cloud `/velodyne_points`
-   - (b) `pointcloud_to_laserscan` collapses a height band of the cloud into `/scan`
-   - (c) the costmap `observation_sources` read `/velodyne_points` with `min_obstacle_height` and `max_obstacle_height`
-   - (d) something else
-2. On which computer and branch the change is.
-3. The before-and-after evidence (screenshots of the map or costmap).
+| Parameter | Value | Effect |
+|---|---|---|
+| `cloud_in` | `/velodyne_points` | Uses all 16 rings |
+| `target_frame` | `base_link` | Heights are measured from the robot base, so the LiDAR's 180° mount and 0.96 m height are handled by TF |
+| `min_height`, `max_height` | 0.10 m, 1.0 m | Keeps every point from just above the floor to above the robot body. The floor is removed |
+| `range_min`, `range_max` | 0.40 m, 10.0 m | Removes the robot's own body and frame (robot radius 0.35 m) |
+| `angle_increment` | 0.0087 rad (0.5°) | 720 beams per turn |
+| `use_inf` | true | Beams with no return are "infinite", so they clear old obstacles |
+| Output | `/scan_low` | For each bearing, the **nearest** point at any height in the band |
 
-Option (a) matches the current code. If the change was (b) or (c), it must be committed, because the robot does not run it now.
+So `/scan_low` shows the closest obstacle at every height between 0.10 and 1.0 m, not only at 0.96 m.
+
+**Important: where `/scan_low` is used.** No launch or parameter file in the repository reads `/scan_low`. SLAM Toolbox (`scan_topic: /scan`), both Nav2 costmaps and `collision_monitor` still read the single-ring `/scan`. So in the current code, `/scan_low` is a view in RViz. To let Nav2 avoid low obstacles, add `/scan_low` as a second observation source of the local and global `obstacle_layer` (and of `collision_monitor`) in `navigation_params.py`. Keep SLAM on `/scan`, because furniture at several heights makes a less stable map. This change is **not made and not tested**.
 
 ---
 
@@ -396,7 +433,7 @@ Option (a) matches the current code. If the change was (b) or (c), it must be co
 | 7 | Sprinting, overshoot, loops, growing lag; Nav2 at 103 % CPU | Nav2 used the joystick top speed (0.88 m/s, 1.88 rad/s) | Speed cap 0.25 m/s and 0.8 rad/s; controller 20 → 10 Hz; MPPI `batch_size` 1000 → 500, `model_dt` 0.1, `time_steps` 28 | `navigation_params.py` |
 | 8 | Nav2 did not start at 10 Hz ("Controller period more then model dt") | MPPI needs `model_dt` ≥ the controller period | `model_dt = 0.1` | `navigation_params.py` |
 | 9 | Goals hard to finish exactly on a slow, open-loop robot | Default tolerances too tight | Goal tolerance 0.2 m and 0.5 rad | `navigation_params.py` |
-| 10 | `/odom` froze for up to 30 s | ICP overloaded at voxel 0.10 m | Voxel 0.20 m from the grid search (Section 4) | `robot_interfaces.launch.xml` |
+| 10 | `/odom` froze for up to 30 s | ICP overloaded at voxel 0.10 m | Voxel 0.20 m after the grid search; the full analysis recommends 0.25 m (Section 4.3) | `robot_interfaces.launch.xml` |
 
 **Current SLAM settings** (`config/slam.yaml`, Verified):
 
@@ -627,7 +664,7 @@ The base PC was simulated on the robot with scripts that send the same messages:
 
 | Metric | Value |
 |---|---|
-| Grid search | 100 trials; voxel 0.05 and 0.10 m failed 20/20; 0.20 m chosen |
+| Grid search | 100 trials; voxel 0.05 and 0.10 m failed 20/20; SLAM data age 1688 ms at 0.20 m vs 209 ms at 0.25 m; timeout only post-dates the stamp |
 | Navigation | Home → W7 (about 7 m) on a live map; 7 of 7 waypoints at the first attempt |
 | Docking alone | 7 contact-free docks; gap 0.09–0.10 m; centred within 0.5–2.7 cm |
 | Joined mission | 3 of 3 full missions passed after the near-start fix; 1.3–2.4 cm off the centre line |
@@ -655,7 +692,7 @@ The base PC was simulated on the robot with scripts that send the same messages:
 | # | Item | Priority |
 |---|---|---|
 | 1 | Test the four fixes in Section 8.5 on the robot with a long route | High |
-| 2 | Confirm and commit the LiDAR "all levels" change (Section 5.2) | High |
+| 2 | Test voxel 0.25 m on a turn-heavy route (Section 4.3); feed `/scan_low` to the costmaps and `collision_monitor` (Section 5.2) | High |
 | 3 | `required_movement_radius = 0.01` lets a robot that only shakes in place run with no end. Consider 0.05–0.10 m | Medium |
 | 4 | The first approach leg often ends 4–5 cm left of the centre line (the hand-off check corrects it) | Medium |
 | 5 | Final gap overshoots about 1 cm (`--gap 0.11` or `DRIVE_LEAD` 0.02) | Low |
@@ -674,9 +711,9 @@ The base PC was simulated on the robot with scripts that send the same messages:
 | 4 | Software architecture | Three terminals; node and topic graph | Section 3.2 diagram |
 | 5 | Transforms and command chain | TF tree; one `/cmd_vel` source at a time | Sections 3.3 and 3.5 |
 | 6 | LiDAR odometry problem | `/odom` froze up to 30 s; goals aborted | Log excerpt |
-| 7 | Grid search | 10 × 10 grid, method, metrics | Section 4.3 tables; bar chart of valid trials per voxel size |
-| 8 | Grid result | 0.05/0.10 m fail; 0.20 m chosen; timeout post-dates the transform | Chart: odom age and p95 against voxel size |
-| 9 | LiDAR scan levels | One ring vs 16 rings; the fix (after Section 5.2 is confirmed) | Map or costmap before and after |
+| 7 | Grid search | 10 × 10 grid, method, metrics, real age vs stamp age | `docs/grid_search/grid_heatmaps.png` |
+| 8 | Grid result | 0.05/0.10 m fail; SLAM keeps up from 0.25 m; timeout only post-dates the stamp | `grid_voxel_effect.png`, `grid_timeout_effect.png` |
+| 9 | LiDAR scan levels | One ring at 0.96 m vs every height 0.10–1.0 m (`/scan_low`) | RViz: `/scan` and `/scan_low` together |
 | 10 | Navigation timing fixes | Clock offset 5.85 s; `transform_timeout` 0.5 → 1.5 → 2.5 s; `restamp_tf` | Section 6.2 table |
 | 11 | Motion fixes | Minimum drive; speed cap; MPPI at 10 Hz | Floor-test numbers |
 | 12 | Docking target and challenge | Brown board, metal legs, shelf strip | Camera image of the board |
@@ -709,7 +746,9 @@ The base PC was simulated on the robot with scripts that send the same messages:
 | `fridgebot/navigation/dock_mission.py` | Docking trigger, status, cancel, undo, return |
 | `fridgebot/drive/motor_interface.py` | `/cmd_vel` to Arduino serial, minimum drive |
 | `coursework/week11_hw/camera_dock_v2.py` | Vision docking and return |
-| `~/tf-sweep-38wlyla5/results.csv` | Full grid search results (robot PC) |
+| `docs/grid_search/` | Grid search results (100 and 16 trials) and the three figures |
+| `robopc_commands.txt` | The four robot terminal commands, including the height scan |
+| `~/tf-sweep-*/` | Raw grid search logs and per-trial SLAM settings (robot PC) |
 | `~/dock_handoff.png`, `~/dock_fail.png` | Last hand-off view; last failed detection view (robot PC) |
 | `~/.fridgebot_dock_moves.json` | Recorded docking moves while a dock is open (robot PC) |
 | `FridgeBot_Project_Log.md` | Detailed log, Dec 3–8 |
